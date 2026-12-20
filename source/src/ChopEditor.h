@@ -45,6 +45,10 @@ public:
     void drawComboBox (juce::Graphics&, int w, int h, bool down, int, int, int, int, juce::ComboBox&) override;
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
                            juce::Slider::SliderStyle, juce::Slider&) override;
+    juce::Font getTextButtonFont (juce::TextButton&, int) override;
+    juce::Font getComboBoxFont (juce::ComboBox&) override;
+    juce::Font getPopupMenuFont() override;
+    void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
 };
 
 class Knob : public juce::Component
@@ -115,12 +119,24 @@ public:
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
     int selected = 0, playing = -1;
     std::function<void (int)> onSelect;
+    std::function<void()> onChanged; // after a move, paste or menu edit
 private:
     juce::Rectangle<float> cellBounds (int index, int length) const;
     int cellAt (juce::Point<float>, int length) const;
+    int slotAt (float x, int length) const; // nearest cell, for drops
+    void showStepMenu (int index);
     ChopBloomProcessor& proc;
+    int dragFrom = -1, dropAt = -1, hover = -1;
+    bool dragCopy = false;
+    juce::Point<float> dragPos;
+    bool hasClip = false;
+    cb::Step clip;
 };
 
 class KeyboardView : public juce::Component, public juce::SettableTooltipClient

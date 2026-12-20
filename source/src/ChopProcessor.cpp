@@ -607,6 +607,29 @@ void ChopBloomProcessor::setStep (int index, const cb::Step& s)
     setPattern (p);
 }
 
+void ChopBloomProcessor::moveStep (int from, int to, bool copy)
+{
+    const int len = currentParams().length;
+    if (from < 0 || to < 0 || from >= len || to >= len || from == to) return;
+    auto p = getPattern();
+    auto& st = p.steps;
+    if (copy)
+    {
+        const bool keepLock = st[(size_t) to].locked;
+        st[(size_t) to] = st[(size_t) from];
+        st[(size_t) to].locked = keepLock;
+    }
+    else
+    {
+        const auto moved = st[(size_t) from];
+        if (from < to) for (int i = from; i < to; ++i) st[(size_t) i] = st[(size_t) i + 1];
+        else           for (int i = from; i > to; --i) st[(size_t) i] = st[(size_t) i - 1];
+        st[(size_t) to] = moved;
+    }
+    lastUndoPush = 0; // a drag is always its own undo step
+    setPattern (p);
+}
+
 void ChopBloomProcessor::randomizeInto (cb::Pattern& p, juce::Random& rng, int what) const
 {
     const auto loops = getLoops();
@@ -935,6 +958,7 @@ juce::ValueTree ChopBloomProcessor::captureState (bool includeLoops)
     s.setProperty ("version", 1, nullptr);
     s.setProperty ("presetName", currentPresetName, nullptr);
     s.setProperty ("dragBars", dragBars, nullptr);
+    s.setProperty ("dragTail", dragTail, nullptr);
     s.appendChild (apvts.copyState(), nullptr);
 
     const auto p = getPattern();
@@ -1016,7 +1040,8 @@ void ChopBloomProcessor::restoreState (const juce::ValueTree& s, bool includeLoo
             if (auto* p = apvts.getParameter (CbID::keyLayout))
                 p->setValueNotifyingHost (p->convertTo0to1 ((float) (includeLoops ? cb::layoutClassic : layoutBefore)));
     }
-    dragBars = juce::jlimit (1, 8, (int) s.getProperty ("dragBars", 2));
+    dragBars = juce::jlimit (1, 16, (int) s.getProperty ("dragBars", 8));
+    dragTail = (bool) s.getProperty ("dragTail", false);
 
     auto set = std::make_shared<cb::LoopSet>();
     if (! includeLoops) set = std::make_shared<cb::LoopSet> (*getLoops());
@@ -1142,24 +1167,50 @@ juce::File ChopBloomProcessor::renderToFile (int bars, juce::String& problem)
     e.setPattern (getPattern());
 
     bars = juce::jlimit (1, 16, bars);
-    const int body = (int) std::round (bars * 4 * 60.0 / bpm * rate);
-    const int tail = (int) (rate * 4.0);
-    juce::AudioBuffer<float> out (2, body + tail);
+    const double beats = bars * 4.0;
+    const int body = (int) std::round (beats * 60.0 / bpm * rate);
     juce::MidiBuffer none;
-    for (int pos = 0; pos < out.getNumSamples(); pos += 512)
+    auto run = [&] (juce::AudioBuffer<float>& buf, int len, double ppqStart, int playUntil)
     {
-        const int n = juce::jmin (512, out.getNumSamples() - pos);
-        juce::AudioBuffer<float> view (out.getArrayOfWritePointers(), 2, pos, n);
-        cb::TimeInfo t;
-        t.playing = pos < body; // the pattern stops at the end, effects keep ringing
-        t.bpm = bpm;
-        t.ppq = pos * bpm / 60.0 / rate;
-        e.process (view, none, t);
+        for (int pos = 0; pos < len; pos += 512)
+        {
+            const int n = juce::jmin (512, len - pos);
+            juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, pos, n);
+            cb::TimeInfo t;
+            t.playing = pos < playUntil;
+            t.bpm = bpm;
+            t.ppq = ppqStart + pos * bpm / 60.0 / rate;
+            e.process (view, none, t);
+        }
+    };
+
+    juce::AudioBuffer<float> out;
+    int end = 0;
+    if (dragTail)
+    {
+        // one pass, then the effects ring out after the last bar
+        const int tail = (int) (rate * 4.0);
+        out.setSize (2, body + tail);
+        out.clear();
+        run (out, body + tail, 0.0, body);
+        end = out.getNumSamples();
+        while (end > body && out.getMagnitude (end - 256 > 0 ? end - 256 : 0, juce::jmin (256, end)) < 0.0003f) end -= 256;
+        end = juce::jmax (body, end);
     }
-    // trim the silent end of the tail
-    int end = out.getNumSamples();
-    while (end > body && out.getMagnitude (end - 256 > 0 ? end - 256 : 0, juce::jmin (256, end)) < 0.0003f) end -= 256;
-    end = juce::jmax (body, end);
+    else
+    {
+        // exactly the bars asked for: first play the end of the loop so its slices and
+        // effect tails are already ringing when the file starts, like a looping beat
+        const double warmBeats = juce::jmin (beats, std::ceil (6.0 * bpm / 60.0 * 4.0) / 4.0);
+        const int warm = (int) std::round (warmBeats * 60.0 / bpm * rate);
+        juce::AudioBuffer<float> scratch (2, juce::jmax (1, warm));
+        scratch.clear();
+        run (scratch, warm, beats - warmBeats, warm);
+        out.setSize (2, body);
+        out.clear();
+        run (out, body, 0.0, body);
+        end = body; // the end flows straight into the start, so no edge fades
+    }
 
     auto file = getRenderFolder().getChildFile ("ChopBloom " + juce::String (juce::roundToInt (bpm)) + "bpm "
                                                  + juce::String (bars) + (bars == 1 ? " bar " : " bars ")

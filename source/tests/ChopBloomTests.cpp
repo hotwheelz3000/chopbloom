@@ -393,13 +393,37 @@ int main (int argc, char** argv)
         {
             const double secs = r->lengthInSamples / r->sampleRate;
             std::cout << "    " << secs << " s at " << r->sampleRate << " Hz\n";
-            CHECK (secs >= 4.0 && secs <= 8.1, "2 bars at 120 BPM plus the tail");
+            CHECK (r->lengthInSamples == (juce::int64) std::round (4.0 * r->sampleRate), "exactly 2 bars at 120 BPM, no tail");
             juce::AudioBuffer<float> b (2, (int) r->lengthInSamples);
             r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
             CHECK (b.getMagnitude (0, b.getNumSamples()) > 0.05f, "render has audio");
         }
         r.reset();
         f.deleteFile();
+        for (int bars : { 8, 16 })
+        {
+            auto g = p.renderToFile (bars, problem);
+            std::unique_ptr<juce::AudioFormatReader> rr (fm.createReaderFor (g));
+            CHECK (rr && rr->lengthInSamples == (juce::int64) std::round (bars * 2.0 * rr->sampleRate), juce::String (bars) + " bars is exact");
+            if (rr && bars == 8)
+            {
+                juce::AudioBuffer<float> b (2, (int) rr->lengthInSamples);
+                rr->read (&b, 0, (int) rr->lengthInSamples, 0, true, true);
+                const int n = b.getNumSamples();
+                CHECK (std::abs (b.getSample (0, n - 1) - b.getSample (0, 0)) < 0.5f, "the end runs into the start");
+            }
+            rr.reset(); g.deleteFile();
+        }
+        p.dragTail = true;
+        {
+            auto g = p.renderToFile (2, problem);
+            std::unique_ptr<juce::AudioFormatReader> rr (fm.createReaderFor (g));
+            CHECK (rr && rr->lengthInSamples >= (juce::int64) std::round (4.0 * rr->sampleRate)
+                       && rr->lengthInSamples <= (juce::int64) (8.1 * rr->sampleRate), "tail mode adds the ring-out");
+            rr.reset(); g.deleteFile();
+        }
+        p.dragTail = false;
+        CHECK (ChopBloomProcessor().dragBars == 8, "8 bars by default");
         ChopBloomProcessor e; e.setCurrentProgram (0);
         CHECK (! e.renderToFile (2, problem).existsAsFile() && problem.isNotEmpty(), "no loop gives a message");
     }
@@ -806,6 +830,30 @@ int main (int argc, char** argv)
         CHECK (p.getLoops()->totalSlices() == slicesTotal && p.getPattern().steps[5].fadeIn > 0.3f
                && p.getPattern().steps[3].pitch == patBefore.steps[3].pitch, "share file brings back loops, slices and steps");
         shareFile.deleteFile();
+    }
+
+    { // 18
+        std::cout << "[18] rearranging steps\n";
+        ChopBloomProcessor p;
+        loadTestLoops (p, { 0 });
+        setParam (p, CbID::length, 1); // 16 steps
+        auto pat = p.getPattern();
+        const int n = p.getLoops()->loops[0]->numSlices();
+        for (int i = 0; i < 16; ++i) { pat.steps[(size_t) i] = {}; pat.steps[(size_t) i].slice = i % n; pat.steps[(size_t) i].pitch = i - 6; }
+        p.setPattern (pat);
+        p.moveStep (2, 5, false);
+        auto q = p.getPattern();
+        CHECK (q.steps[5].pitch == -4 && q.steps[2].pitch == -3 && q.steps[4].pitch == -1 && q.steps[6].pitch == 0, "move right shifts the steps between");
+        p.moveStep (5, 2, false);
+        q = p.getPattern();
+        bool back = true; for (int i = 0; i < 16; ++i) back = back && q.steps[(size_t) i].pitch == i - 6;
+        CHECK (back, "move left puts it back");
+        p.moveStep (1, 9, true);
+        q = p.getPattern();
+        CHECK (q.steps[9].pitch == -5 && q.steps[1].pitch == -5 && q.steps[8].pitch == 2, "Option copies over the target");
+        CHECK (p.undo() && p.getPattern().steps[9].pitch == 3, "undo takes the copy back");
+        p.moveStep (3, 20, false);
+        CHECK (p.getPattern().steps[3].pitch == -3, "out of range does nothing");
     }
 
     { // 17

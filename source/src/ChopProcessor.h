@@ -94,6 +94,8 @@ public:
     cb::Pattern getPattern() const;
     void setPattern (const cb::Pattern&);
     void setStep (int index, const cb::Step&);
+    void moveStep (int from, int to, bool copy); // drag in the sequence: move shifts the steps between, copy overwrites
+
     enum RandomWhat { rndAll = 0, rndRhythm, rndSlices, rndSamples, rndPitch, rndRatchets };
     enum ClearWhat { clrPitch = 0, clrRatchets, clrFades, clrBuses, clrReverse, clrAllOn };
     void shuffle() { randomize (rndAll); }
@@ -129,7 +131,8 @@ public:
     // ---------------- export
     juce::File renderToFile (int bars, juce::String& problem);
     static juce::File getRenderFolder();
-    int dragBars = 2;
+    int dragBars = 8;
+    bool dragTail = false; // false: exact length, tails wrap to the start so the file loops cleanly
 
     // ---------------- UI feedback
     std::atomic<int> uiStep { -1 }, uiLoop { -1 }, uiNote { -1 };

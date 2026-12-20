@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0
+
+- **Rearrange the sequence.** Drag a step to move it (the steps between shift over); hold Option to copy it onto another step instead. A line shows where it lands. Right-click a step for Copy, Paste, Duplicate to next step, Move left/right, On/Off, Lock and Reset. All of it can be undone.
+- **Loops that loop.** Drag Audio to DAW now gives exactly the bars you pick, so the clip snaps to FL's grid and loops cleanly. Effect tails and slices still ringing at the end wrap round to the start. **Add tail at the end** in the ▾ menu keeps the old one-off ending.
+- **8 bars by default**, and a new **16 bars** option. The length is saved with your project and shown under the drag button.
+- **More polished look** (theme colours work the same): header and footer bands with dividers, flatter controls with hairline borders and 6 px corners, a segmented tab control, thin-ring knobs with shadowed caps, soft panel shadows, letter-spaced section labels, chevron dropdowns, and the version under the logo.
+
 ## 1.3.0
 
 - **Cleaner look on every theme.** Buttons, dropdowns, value bars, menus, tooltips and panels now take their colours from the theme instead of fixed navy and purple.
