@@ -7,6 +7,21 @@
 
 namespace cbui
 {
+// Editable colours, saved for every ChopBloom (not per project).
+struct Theme
+{
+    enum Id { background = 0, stage, accentA, accentB, sample1, sample2, sample3, sample4, numColours };
+    juce::Colour c[numColours] = { juce::Colour (0xff14112e), juce::Colour (0xff0b0a1f), juce::Colour (0xff3ee6ff), juce::Colour (0xffff4fc4),
+                                   vbui::Pal::tone, vbui::Pal::dynamics, vbui::Pal::space, vbui::Pal::width };
+    static const char* names[numColours];
+    static constexpr int numPresets = 4; // Default, Midnight, Sunset, Mono
+    static Theme preset (int which);
+    static Theme& current();
+    static juce::File file();
+    void load();
+    bool save() const;
+};
+
 juce::Colour loopColour (int loop);
 juce::Colour busColour (int bus);
 juce::Colour stepColour (float t); // cyan to pink across the sequence
@@ -68,6 +83,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override { hoverOrb = -1; repaint(); }
     int playing = -1, selectedStep = 0;
     std::function<void (int)> onOpen, onAdd, onMenu, onSelectSlot;
+    std::function<bool (int, int)> onDot; // return true when the click was used (key assignment)
     juce::Point<float> orbCentre (int slot) const;
     float orbRadius() const { return juce::jmin (getHeight() * 0.13f, 46.0f); }
     juce::Point<float> dotPos (int slot, int slice, int count) const;
@@ -100,8 +116,13 @@ public:
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    static juce::String macKey (int note); // FL typing keyboard, Q = C5
     int litNote = -1;
+    int assignNote = -1; // Zones: the key waiting for a slice
+    std::function<void (int)> onAssignChanged;
 private:
+    int lowNote() const;
     int numKeys() const;
     juce::Rectangle<float> keyBounds (int i, bool& black) const;
     int keyAt (juce::Point<float>) const;
@@ -144,6 +165,24 @@ private:
     bool dragging = false;
 };
 
+class ColourPanel : public juce::Component, private juce::ChangeListener
+{
+public:
+    ColourPanel();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    std::function<void (const Theme& before)> onChanged;
+    std::function<void()> onClose;
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void pick (int which);
+    void set (const Theme& t);
+    juce::TextButton swatches[Theme::numColours], resetBtn { "Reset" }, closeBtn { "Done" };
+    juce::ComboBox presetBox;
+    int editing = -1;
+    juce::Component::SafePointer<juce::ColourSelector> selector;
+};
+
 class EditorContent : public juce::Component
 {
 public:
@@ -159,6 +198,7 @@ public:
     void openLoopEditor (int slot);
     void closeLoopEditor();
     bool loadShare (const juce::File&);
+    void showColours (bool show) { colourPanel.setVisible (show); if (show) colourPanel.toFront (false); }
 
 private:
     void refreshPresetBox();
@@ -171,6 +211,8 @@ private:
     void stepPreset (int delta);
     void updateVisibility();
     void afterPatternChange();
+    void applyTheme (const Theme& before);
+    void assignSlice (int loop, int slice); // Zones: put a slice on the chosen key
 
     ChopBloomProcessor& proc;
     int tab = 0;
@@ -222,6 +264,16 @@ private:
     juce::ComboBox timeBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> timeAtt;
 
+    // keyboard tab
+    juce::ComboBox layoutBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> layoutAtt;
+    juce::TextButton resetKeysBtn { "Reset keys" };
+    juce::Label keyHint;
+
+    // colours
+    juce::TextButton colourBtn { "Colors" };
+    ColourPanel colourPanel;
+
     // bottom bar
     juce::TextButton prevPreset { "<" }, nextPreset { ">" }, savePreset { "Save" }, shareBtn { "Share" },
                      undoBtn { "Undo" }, redoBtn { "Redo" }, clearAllBtn { "Clear All" };
@@ -231,7 +283,7 @@ private:
     void openPresetMenu();
     juce::Label message;
 
-    int lastStep = -2, lastPatternVersion = -1, messageTicks = 0, lastNotice = 0, lastNote = -2, lastRhythm = -9;
+    int lastStep = -2, lastPatternVersion = -1, messageTicks = 0, lastNotice = 0, lastNote = -2, lastRhythm = -9, lastLayout = -1;
     double lastTarget = 0;
     float lastPos = -2;
     const cb::LoopSet* lastLoops = nullptr;

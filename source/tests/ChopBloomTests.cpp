@@ -37,6 +37,12 @@ static void run (ChopBloomProcessor& p, juce::AudioBuffer<float>& b, int block, 
     }
 }
 
+static int patternLengthOf (ChopBloomProcessor& p)
+{
+    static const int lens[] = { 8, 16, 32 };
+    return lens[juce::jlimit (0, 2, (int) p.apvts.getRawParameterValue (CbID::length)->load())];
+}
+
 // a pretend DAW: fixed tempo, transport running from bar 1
 struct FakeHost : juce::AudioPlayHead
 {
@@ -116,6 +122,63 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     const double fs = 48000.0;
+
+    if (argc > 2 && juce::String (argv[1]) == "analyze")
+    {
+        // play a share file like FL would (host tempo, transport running) and measure each step
+        const double fs = argc > 4 ? juce::String (argv[4]).getDoubleValue() : 48000.0;
+        ChopBloomProcessor q;
+        FakeHost h;
+        h.rate = fs; h.bpm = argc > 3 ? juce::String (argv[3]).getDoubleValue() : 93.0;
+        q.setPlayHead (&h);
+        q.prepareToPlay (fs, 1024);
+        juce::Random blockRng (5);
+        if (! q.loadShareFile (juce::File (argv[2]))) { std::cout << "can't open\n"; return 1; }
+        juce::AudioBuffer<float> warm (2, 256); juce::MidiBuffer none;
+        setParam (q, CbID::play, 1);
+        q.processBlock (warm, none);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (600);
+        q.waitForRenders (30000);
+        h.ppq = 0;
+        auto pat = q.getPattern();
+        const int len = patternLengthOf (q);
+        const double stepSamples = 60.0 / h.bpm / 4.0 * fs;
+        const int total = (int) (stepSamples * len * 4);
+        juce::AudioBuffer<float> out (2, total);
+        for (int pos = 0; pos < total;)
+        {
+            const int n = std::min (1 + blockRng.nextInt (1024), total - pos); // FL sends uneven block sizes
+            juce::AudioBuffer<float> view (out.getArrayOfWritePointers(), 2, pos, n);
+            q.processBlock (view, none);
+            h.advance (n);
+            if (h.ppq >= len / 4.0) h.ppq -= len / 4.0; // pattern loops like FL's pattern mode
+            pos += n;
+        }
+        auto P = [&] (const char* id) { return q.apvts.getRawParameterValue (id)->load(); };
+        std::cout << "tempo " << h.bpm << ", steps " << len << ", gate " << P (CbID::gate) << ", chance " << P (CbID::chance)
+                  << ", nudge " << P (CbID::nudge) << ", swing " << P (CbID::swing) << ", tight " << P (CbID::tighten)
+                  << ", crushLevel " << P (CbID::crushLevel) << ", spaceLevel " << P (CbID::spaceLevel) << ", feedback " << P (CbID::feedback) << "\n";
+        for (int i = 0; i < len; ++i)
+        {
+            const auto& s = pat.steps[(size_t) i];
+            std::cout << "step " << (i + 1) << (s.on ? " ON " : " off") << " loop " << s.loop + 1 << " slice " << s.slice + 1
+                      << " x" << s.ratchet << (s.reverse ? " rev" : "") << " bus " << s.bus << " |";
+            for (int bar = 0; bar < 4; ++bar)
+            {
+                const int a2 = (int) ((bar * len + i) * stepSamples);
+                std::cout << " " << juce::String (juce::Decibels::gainToDecibels (out.getMagnitude (0, a2, (int) stepSamples), -100.0f), 0);
+                std::cout << "/" << juce::String (juce::Decibels::gainToDecibels (out.getMagnitude (0, a2 + (int) (stepSamples * 0.5), (int) (stepSamples * 0.5)), -100.0f), 0);
+            }
+            std::cout << "\n";
+        }
+        juce::WavAudioFormat wav;
+        auto f = juce::File ("/home/claude/kit/render.wav");
+        f.deleteFile();
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), fs, 2, 24, {}, 0));
+        w->writeFromAudioSampleBuffer (out, 0, out.getNumSamples());
+        q.setPlayHead (nullptr);
+        return 0;
+    }
 
     { // 1
         std::cout << "[1] ChopBloom starts empty; every factory preset plays your loops and never adds audio\n";
@@ -426,9 +489,49 @@ int main (int argc, char** argv)
         CHECK (! r.getLoops()->loops[2]->stretch && r.getLoops()->loops[2]->userShift == -3, "stretch and shift saved");
     }
 
-    if (argc > 1)
+    { // 16
+        std::cout << "[16] off steps are silent\n";
+        ChopBloomProcessor q;
+        FakeHost h;
+        h.rate = fs; h.bpm = 93;
+        q.setPlayHead (&h);
+        q.prepareToPlay (fs, 256);
+        q.setCurrentProgram (0);
+        loadTestLoops (q, { 4, 0 });
+        q.waitForRenders (20000);
+        setParam (q, CbID::gate, 0.34f);
+        setParam (q, CbID::play, 1);
+        auto pat = q.getPattern();
+        for (int i = 0; i < 16; ++i) { pat.steps[(size_t) i].on = i < 8 || i == 15; pat.steps[(size_t) i].ratchet = 1; }
+        pat.steps[8].ratchet = 4; pat.steps[8].reverse = true;
+        q.setPattern (pat);
+        const double stepSamples = 60.0 / 93.0 / 4.0 * fs;
+        const int total = (int) (stepSamples * 16 * 4);
+        juce::AudioBuffer<float> out (2, total);
+        juce::MidiBuffer none;
+        for (int pos = 0; pos < total; pos += 256)
+        {
+            const int n = std::min (256, total - pos);
+            juce::AudioBuffer<float> view (out.getArrayOfWritePointers(), 2, pos, n);
+            q.processBlock (view, none);
+            h.advance (n);
+        }
+        float worst = 0; int worstStep = -1;
+        for (int bar = 0; bar < 4; ++bar)
+            for (int st = 9; st < 15; ++st)
+            {
+                const int a = (int) ((bar * 16 + st) * stepSamples), len = (int) stepSamples;
+                const float m = out.getMagnitude (0, a, len);
+                if (m > worst) { worst = m; worstStep = bar * 16 + st; }
+            }
+        std::cout << "    loudest sample inside steps 10-15: " << worst << " (step " << worstStep % 16 + 1 << ", bar " << worstStep / 16 + 1 << ")\n";
+        CHECK (out.getMagnitude (0, 0, (int) (stepSamples * 8)) > 0.05f, "steps that are on make sound");
+        CHECK (worst < 0.001f, "steps that are off make no sound");
+        q.setPlayHead (nullptr);
+    }
+
     { // 15
-        std::cout << "[15] host sync, C5 root, held-note light-up\n";
+        std::cout << "[15] SYNC follows the DAW tempo, the beat only plays from PLAY, held-note light-up\n";
         CHECK (cb::firstNote == 60, "slice 1 is on C5 (MIDI 60)");
         ChopBloomProcessor p;
         FakeHost host;
@@ -468,6 +571,7 @@ int main (int argc, char** argv)
             q.setCurrentProgram (0);
             loadTestLoops (q, { 4 });
             q.waitForRenders (20000);
+            setParam (q, CbID::play, 1); // with PLAY on and the DAW playing, the beat locks to the DAW's grid
             int lastStep = -1, changes = 0;
             bool onGrid = true;
             juce::AudioBuffer<float> blk (2, 64);
@@ -483,7 +587,7 @@ int main (int argc, char** argv)
             CHECK (changes >= 8 && onGrid, "steps land on the DAW's 16th-note grid at 136 BPM (" + juce::String (changes) + " steps)");
         }
 
-        // SYNC off: own tempo, host ignored
+        // SYNC off: the tempo box counts
         setParam (p, CbID::sync, 0);
         setParam (p, CbID::bpm, 100);
         p.processBlock (b, none);
@@ -491,7 +595,37 @@ int main (int argc, char** argv)
         juce::MessageManager::getInstance()->runDispatchLoopUntil (900);
         p.waitForRenders (20000);
         l = p.getLoops()->loops[0];
-        CHECK (std::abs (l->playLength() - l->length() * 92.0 / 100.0) < l->playLength() * 0.002, "SYNC off stretches to the tempo box");
+        CHECK (std::abs (l->playLength() - l->length() * 92.0 / 100.0) < l->playLength() * 0.002, "SYNC off stretches loops to the tempo box");
+        for (int sync : { 1, 0 })
+        {
+            // the DAW playing never starts the beat; PLAY does
+            ChopBloomProcessor q;
+            FakeHost h3;
+            h3.rate = fs;
+            q.setPlayHead (&h3);
+            q.prepareToPlay (fs, 512);
+            q.setCurrentProgram (0);
+            loadTestLoops (q, { 4 });
+            q.waitForRenders (20000);
+            setParam (q, CbID::sync, (float) sync);
+            juce::AudioBuffer<float> o (2, (int) fs);
+            for (int pos = 0; pos < o.getNumSamples(); pos += 512)
+            {
+                juce::AudioBuffer<float> view (o.getArrayOfWritePointers(), 2, pos, std::min (512, o.getNumSamples() - pos));
+                q.processBlock (view, none);
+                h3.advance (view.getNumSamples());
+            }
+            CHECK (o.getMagnitude (0, 0, o.getNumSamples()) < 0.0001f, juce::String ("FL playing doesn't start the beat (SYNC ") + (sync ? "on)" : "off)"));
+            setParam (q, CbID::play, 1);
+            for (int pos = 0; pos < o.getNumSamples(); pos += 512)
+            {
+                juce::AudioBuffer<float> view (o.getArrayOfWritePointers(), 2, pos, std::min (512, o.getNumSamples() - pos));
+                q.processBlock (view, none);
+                h3.advance (view.getNumSamples());
+            }
+            CHECK (o.getMagnitude (0, 0, o.getNumSamples()) > 0.05f, juce::String ("PLAY plays the beat (SYNC ") + (sync ? "on)" : "off)"));
+            q.setPlayHead (nullptr);
+        }
         setParam (p, CbID::sync, 1);
 
         // held keys
@@ -674,6 +808,85 @@ int main (int argc, char** argv)
         shareFile.deleteFile();
     }
 
+    { // 17
+        std::cout << "[17] key layouts (Zones and Classic), choosing key slices, old projects keep Classic, colours\n";
+        ChopBloomProcessor p;
+        p.prepareToPlay (fs, 512);
+        p.setCurrentProgram (0);
+        loadTestLoops (p, { 0, 4, 6, 8 });
+        p.waitForRenders (20000);
+        CHECK (p.keyLayout() == cb::layoutZones, "new ChopBloom uses the Zones layout");
+        const auto loops = p.getLoops();
+        int l = -1, sl = -1;
+        bool zonesOk = true;
+        for (int z = 0; z < cb::maxLoops; ++z)
+            for (int k = 0; k < cb::zoneKeys; ++k)
+            {
+                const bool hit = loops->mapNote (cb::zoneStart[z] + k, cb::layoutZones, l, sl);
+                const int want = loops->loops[(size_t) z]->keySlice (k); // -1 when the loop has fewer slices than keys
+                zonesOk &= want < 0 ? ! hit : (hit && l == z && sl == want);
+            }
+        CHECK (zonesOk, "every zone key plays its own sample (Q=C5 sample 1, 5 sample 2, Z sample 3, G sample 4)");
+        CHECK (! loops->mapNote (72, cb::layoutZones, l, sl) && ! loops->mapNote (47, cb::layoutZones, l, sl), "keys outside the zones are silent");
+        const int n0 = loops->loops[0]->numSlices();
+        CHECK (loops->loops[0]->keySlice (0) == 0 && (n0 <= 6 || loops->loops[0]->keySlice (5) > loops->loops[0]->keySlice (4)),
+               "automatic key slices start at slice 1 and spread through the loop");
+        CHECK (loops->mapNote (61, cb::layoutClassic, l, sl) && l == 0 && sl == 1, "Classic: C#5 plays slice 2");
+        // choose a slice for a key
+        p.setKeySlice (1, 2, 3);
+        CHECK (p.getLoops()->mapNote (cb::zoneStart[1] + 2, cb::layoutZones, l, sl) && l == 1 && sl == 3, "a chosen slice goes on its key");
+        CHECK (p.getLoops()->noteFor (1, 3, cb::layoutZones) == cb::zoneStart[1] + 2, "the step panel can name the key for a slice");
+        // MIDI through the engine
+        {
+            juce::MidiBuffer m;
+            m.addEvent (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 110), 0);
+            juce::AudioBuffer<float> o (2, 8192);
+            run (p, o, 512, &m);
+            CHECK (o.getMagnitude (0, 0, o.getNumSamples()) > 0.01f, "Z (C4) plays sample 3 in Zones");
+            CHECK (p.isSliceHeld (2, p.getLoops()->loops[2]->keySlice (0)), "the held key lights its slice");
+        }
+        // saved with the project
+        {
+            juce::MemoryBlock mb;
+            p.getStateInformation (mb);
+            ChopBloomProcessor q;
+            q.setStateInformation (mb.getData(), (int) mb.getSize());
+            CHECK (q.keyLayout() == cb::layoutZones && q.getLoops()->loops[1] && q.getLoops()->loops[1]->keySlices[2] == 3,
+                   "key layout and chosen key slices are saved");
+            // an older project (no key layout saved) keeps the Classic keys it was made with
+            auto st = q.captureState (true);
+            auto params = st.getChildWithName (q.apvts.state.getType());
+            for (int i = params.getNumChildren(); --i >= 0;)
+                if (params.getChild (i).getProperty ("id").toString() == CbID::keyLayout) params.removeChild (i, nullptr);
+            ChopBloomProcessor old;
+            old.restoreState (st, true);
+            CHECK (old.keyLayout() == cb::layoutClassic, "projects from before Zones open in Classic");
+            // a settings-only preset without it leaves the layout alone
+            ChopBloomProcessor pre;
+            pre.restoreState (st, false);
+            CHECK (pre.keyLayout() == cb::layoutZones, "old presets don't change the key layout");
+        }
+        // colours
+        {
+            const auto file = cbui::Theme::file();
+            const bool had = file.existsAsFile();
+            juce::MemoryBlock backup;
+            if (had) file.loadFileAsData (backup);
+            auto t = cbui::Theme::preset (2);
+            t.c[cbui::Theme::sample1] = juce::Colour (0xff123456);
+            CHECK (t.save(), "colours save");
+            cbui::Theme back;
+            back.load();
+            CHECK (back.c[cbui::Theme::sample1] == juce::Colour (0xff123456) && back.c[cbui::Theme::accentB] == cbui::Theme::preset (2).c[cbui::Theme::accentB],
+                   "colours load back");
+            bool differ = true;
+            for (int i = 1; i < cbui::Theme::numPresets; ++i) differ &= cbui::Theme::preset (i).c[cbui::Theme::accentA] != cbui::Theme::preset (0).c[cbui::Theme::accentA];
+            CHECK (differ, "themes differ from the default");
+            if (had) file.replaceWithData (backup.getData(), backup.getSize()); else file.deleteFile();
+        }
+    }
+
+    if (argc > 1)
     { // 11
         std::cout << "[11] editor snapshots\n";
         juce::File dir (juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]));
@@ -713,6 +926,7 @@ int main (int argc, char** argv)
                 CHECK (png.writeImageToStream (img, os), "snapshot " + name);
             };
             ce->getContent().showTab (1); shot ("Keyboard");
+            ce->getContent().showColours (true); shot ("Colors"); ce->getContent().showColours (false);
             ce->getContent().showTab (2); shot ("Effects");
             ce->getContent().showTab (0); ce->getContent().openLoopEditor (1); shot ("LoopEditor");
         }

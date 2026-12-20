@@ -5,10 +5,66 @@ using namespace vbui;
 
 namespace cbui
 {
+// ------------------------------------------------------------------ theme
+const char* Theme::names[Theme::numColours] = { "Background", "Stage", "Accent 1", "Accent 2",
+                                                "Sample 1", "Sample 2", "Sample 3", "Sample 4" };
+
+Theme Theme::preset (int which)
+{
+    Theme t;
+    switch (which)
+    {
+        case 1: // Midnight
+            t.c[background] = juce::Colour (0xff0a1024); t.c[stage] = juce::Colour (0xff060a18);
+            t.c[accentA] = juce::Colour (0xff5aa8ff); t.c[accentB] = juce::Colour (0xff8f7bff);
+            t.c[sample1] = juce::Colour (0xff6fd3ff); t.c[sample2] = juce::Colour (0xff9d8cff);
+            t.c[sample3] = juce::Colour (0xff4ef0c0); t.c[sample4] = juce::Colour (0xffc6d4ff); break;
+        case 2: // Sunset
+            t.c[background] = juce::Colour (0xff22101a); t.c[stage] = juce::Colour (0xff160a10);
+            t.c[accentA] = juce::Colour (0xffffb347); t.c[accentB] = juce::Colour (0xffff5e78);
+            t.c[sample1] = juce::Colour (0xffffa04d); t.c[sample2] = juce::Colour (0xffff6f91);
+            t.c[sample3] = juce::Colour (0xffffd166); t.c[sample4] = juce::Colour (0xffc77dff); break;
+        case 3: // Mono
+            t.c[background] = juce::Colour (0xff141414); t.c[stage] = juce::Colour (0xff0b0b0b);
+            t.c[accentA] = juce::Colour (0xffd8d8d8); t.c[accentB] = juce::Colour (0xff8c8c8c);
+            t.c[sample1] = juce::Colour (0xffeeeeee); t.c[sample2] = juce::Colour (0xffbdbdbd);
+            t.c[sample3] = juce::Colour (0xff9a9a9a); t.c[sample4] = juce::Colour (0xff767676); break;
+        default: break; // Default (as declared)
+    }
+    return t;
+}
+
+juce::File Theme::file()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("Hotwheelz Audio").getChildFile ("ChopBloom").getChildFile ("Theme.xml");
+}
+
+Theme& Theme::current()
+{
+    static Theme t = [] { Theme x; x.load(); return x; }();
+    return t;
+}
+
+void Theme::load()
+{
+    if (auto xml = juce::XmlDocument::parse (file()))
+        for (int i = 0; i < numColours; ++i)
+            if (xml->hasAttribute ("c" + juce::String (i)))
+                c[i] = juce::Colour::fromString (xml->getStringAttribute ("c" + juce::String (i)));
+}
+
+bool Theme::save() const
+{
+    juce::XmlElement xml ("ChopBloomTheme");
+    for (int i = 0; i < numColours; ++i) xml.setAttribute ("c" + juce::String (i), c[i].toString());
+    file().getParentDirectory().createDirectory();
+    return xml.writeTo (file());
+}
+
 juce::Colour loopColour (int loop)
 {
-    static const juce::Colour c[] = { Pal::tone, Pal::dynamics, Pal::space, Pal::width };
-    return c[juce::jlimit (0, 3, loop)];
+    return Theme::current().c[Theme::sample1 + juce::jlimit (0, 3, loop)];
 }
 
 juce::Colour busColour (int bus)
@@ -16,11 +72,13 @@ juce::Colour busColour (int bus)
     return bus == 1 ? Pal::tone : bus == 2 ? Pal::space : Pal::dimText;
 }
 
-static const juce::Colour cyan { 0xff3ee6ff }, pink { 0xffff4fc4 }, stageBg { 0xff0b0a1f };
+static juce::Colour themeA()     { return Theme::current().c[Theme::accentA]; }
+static juce::Colour themeB()     { return Theme::current().c[Theme::accentB]; }
+static juce::Colour themeStage() { return Theme::current().c[Theme::stage]; }
 
 juce::Colour stepColour (float t)
 {
-    return cyan.interpolatedWith (pink, juce::jlimit (0.0f, 1.0f, t));
+    return themeA().interpolatedWith (themeB(), juce::jlimit (0.0f, 1.0f, t));
 }
 
 static void glowRect (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, float radius, float strength = 1.0f)
@@ -181,7 +239,7 @@ void WaveView::paint (juce::Graphics& g)
         const float x1 = xOf (i + 1 < (int) markers.size() ? markers[(size_t) (i + 1)] : len, len);
         g.setColour (colour.withAlpha (i % 2 ? 0.05f : 0.11f));
         g.fillRect (x0, r.getY() + 22.0f, x1 - x0, r.getHeight() - 30.0f);
-        if (proc.isNoteHeld (cb::firstNote + proc.getLoops()->globalIndex (proc.selectedSlot, i)))
+        if (proc.isSliceHeld (proc.selectedSlot, i))
         {
             g.setColour (colour.withAlpha (0.45f));
             g.fillRect (x0, r.getY() + 22.0f, x1 - x0, r.getHeight() - 30.0f);
@@ -476,7 +534,7 @@ void Constellation::paint (juce::Graphics& g)
         for (int i = 0; i < l->numSlices(); ++i)
         {
             const auto p = dotPos (slot, i, l->numSlices());
-            bool used = false, now = proc.isNoteHeld (cb::firstNote + loops->globalIndex (slot, i));
+            bool used = false, now = proc.isSliceHeld (slot, i);
             for (int k = 0; k < len; ++k)
             {
                 const auto& s = pat.steps[(size_t) k];
@@ -510,7 +568,7 @@ void Constellation::mouseDown (const juce::MouseEvent& e)
     const int o = orbAt (e.position);
     if (e.mods.isPopupMenu()) { if (o >= 0 && onMenu) onMenu (o); return; }
     const auto [l, s] = dotAt (e.position);
-    if (l >= 0) { proc.audition (l, s); return; }
+    if (l >= 0) { if (! (onDot && onDot (l, s))) proc.audition (l, s); return; }
     if (o < 0) return;
     if (! proc.getLoops()->loops[(size_t) o]) { if (onAdd) onAdd (o); return; }
     if (onSelectSlot) onSelectSlot (o);
@@ -647,21 +705,36 @@ void SeqStrip::mouseDoubleClick (const juce::MouseEvent& e)
 }
 
 // ================================================================== keyboard
+int KeyboardView::lowNote() const { return proc.keyLayout() == cb::layoutZones ? 48 : cb::firstNote; }
+
 int KeyboardView::numKeys() const
 {
+    if (proc.keyLayout() == cb::layoutZones) return 24; // C4..B5: the four zones
     return juce::jlimit (24, 60, ((proc.getLoops()->totalSlices() + 11) / 12) * 12);
 }
 
 static bool isBlack (int note) { const int n = note % 12; return n == 1 || n == 3 || n == 6 || n == 8 || n == 10; }
 
+// FL Studio's typing keyboard with Q = C5 and Z = C4
+juce::String KeyboardView::macKey (int note)
+{
+    static const char* lower[] = { "Z", "S", "X", "D", "C", "V", "G", "B", "H", "N", "J", "M" };
+    static const char* upper[] = { "Q", "2", "W", "3", "E", "R", "5", "T", "6", "Y", "7", "U",
+                                   "I", "9", "O", "0", "P", "[", "=", "]" };
+    if (note >= 48 && note < 60) return lower[note - 48];
+    if (note >= 60 && note < 80) return upper[note - 60];
+    return {};
+}
+
 juce::Rectangle<float> KeyboardView::keyBounds (int i, bool& black) const
 {
+    const int lo = lowNote();
     int whites = 0;
-    for (int k = 0; k < numKeys(); ++k) if (! isBlack (cb::firstNote + k)) ++whites;
+    for (int k = 0; k < numKeys(); ++k) if (! isBlack (lo + k)) ++whites;
     const float ww = getWidth() / (float) whites;
     int whiteIndex = 0;
-    for (int k = 0; k < i; ++k) if (! isBlack (cb::firstNote + k)) ++whiteIndex;
-    black = isBlack (cb::firstNote + i);
+    for (int k = 0; k < i; ++k) if (! isBlack (lo + k)) ++whiteIndex;
+    black = isBlack (lo + i);
     if (black) return { whiteIndex * ww - ww * 0.32f, 0.0f, ww * 0.64f, getHeight() * 0.6f };
     return { whiteIndex * ww, 0.0f, ww, (float) getHeight() };
 }
@@ -679,46 +752,92 @@ void KeyboardView::paint (juce::Graphics& g)
 {
     using namespace juce;
     const auto loops = proc.getLoops();
-    const int total = loops->totalSlices();
+    const int lo = lowNote(), layout = proc.keyLayout();
+    const bool zones = layout == cb::layoutZones;
     for (int pass = 0; pass < 2; ++pass)
         for (int i = 0; i < numKeys(); ++i)
         {
             bool black = false;
             const auto r = keyBounds (i, black);
             if (black != (pass == 1)) continue;
+            const int note = lo + i;
             int l = -1, s = -1;
-            const bool mapped = i < total && loops->locate (i, l, s);
-            const bool lit = proc.isNoteHeld (cb::firstNote + i) || cb::firstNote + i == litNote;
+            const bool mapped = loops->mapNote (note, layout, l, s);
+            const int zone = zones ? (note >= 60 ? (note - 60) / cb::zoneKeys : 2 + (note - 48) / cb::zoneKeys) : -1;
+            const bool lit = proc.isNoteHeld (note) || note == litNote;
             Colour base = black ? Colour (0xff15112c) : Colour (0xffd9d4ea);
             if (mapped) base = black ? loopColour (l).darker (0.9f) : loopColour (l).withSaturation (0.35f).brighter (0.6f);
+            else if (zones) base = black ? loopColour (zone).darker (1.6f) : loopColour (zone).withSaturation (0.15f).brighter (0.9f).withAlpha (0.55f);
             if (lit) base = Colours::white;
             g.setColour (base);
             g.fillRoundedRectangle (r.reduced (1.0f, 0.0f), 3.0f);
             g.setColour (Colour (0xff0b0a1f));
             g.drawRoundedRectangle (r.reduced (1.0f, 0.0f), 3.0f, 1.0f);
+            if (note == assignNote)
+            {
+                g.setColour (themeA());
+                g.drawRoundedRectangle (r.reduced (2.0f, 1.0f), 3.0f, 2.5f);
+            }
+            if (zones)
+            {
+                g.setColour (loopColour (zone));
+                g.fillRect (r.reduced (3.0f, 0.0f).withHeight (5.0f));
+            }
+            const auto ink = black ? Colours::white : Colour (0xff15112c);
             if (mapped)
             {
-                g.setColour (black ? Colours::white : Colour (0xff15112c));
+                g.setColour (ink);
                 g.setFont (font (r.getWidth() > 18 ? 10.5f : 8.5f));
                 g.drawText (String (s + 1), r.withTrimmedTop (r.getHeight() - 22), Justification::centred);
-                g.setColour (loopColour (l));
-                g.fillRect (r.reduced (3.0f, 0.0f).withHeight (4.0f));
+                if (! zones)
+                {
+                    g.setColour (loopColour (l));
+                    g.fillRect (r.reduced (3.0f, 0.0f).withHeight (4.0f));
+                }
             }
-            if (! black && (cb::firstNote + i) % 12 == 0)
+            if (zones)
+            {
+                // the Mac key that plays it in FL's typing keyboard
+                g.setColour (ink.withAlpha (0.75f));
+                g.setFont (font (r.getWidth() > 18 ? 12.0f : 9.5f));
+                g.drawText (macKey (note), r.withTrimmedTop (black ? r.getHeight() - 46 : r.getHeight() - 48).withHeight (16), Justification::centred);
+            }
+            if (! black && note % 12 == 0)
             {
                 g.setColour (Colour (0xff5a5378));
                 g.setFont (font (9.0f, false));
-                g.drawText (noteName (cb::firstNote + i), r.withTrimmedTop (r.getHeight() - 40).withHeight (14),
-                            Justification::centred);
+                g.drawText (noteName (note), r.withTrimmedTop (r.getHeight() - (zones ? 64 : 40)).withHeight (14), Justification::centred);
             }
         }
+}
+
+void KeyboardView::mouseMove (const juce::MouseEvent& e)
+{
+    const int i = keyAt (e.position);
+    if (i < 0) { setTooltip ({}); return; }
+    const int note = lowNote() + i;
+    juce::String tip = noteName (note);
+    if (proc.keyLayout() == cb::layoutZones)
+        tip << " (" << macKey (note) << " on FL's typing keyboard). Click to hear it and choose it, then click a slice dot or a waveform slice to put that slice on this key.";
+    else
+        tip << ". Click to hear it.";
+    setTooltip (tip);
 }
 
 void KeyboardView::mouseDown (const juce::MouseEvent& e)
 {
     const int i = keyAt (e.position);
+    if (i < 0) return;
+    const int note = lowNote() + i;
     int l = -1, s = -1;
-    if (i >= 0 && proc.getLoops()->locate (i, l, s)) { proc.audition (l, s); litNote = cb::firstNote + i; repaint(); }
+    if (proc.getLoops()->mapNote (note, proc.keyLayout(), l, s)) proc.audition (l, s);
+    litNote = note;
+    if (proc.keyLayout() == cb::layoutZones)
+    {
+        assignNote = assignNote == note ? -1 : note;
+        if (onAssignChanged) onAssignChanged (assignNote);
+    }
+    repaint();
 }
 
 void KeyboardView::mouseUp (const juce::MouseEvent&)
@@ -819,7 +938,17 @@ void StepPanel::refresh()
     const auto& l = loops->loops[(size_t) juce::jlimit (0, 3, step.loop)];
     const int n = l ? l->numSlices() : 0;
     sliceLabel.setText (n ? "Slice " + juce::String (step.slice + 1) + " / " + juce::String (n) : "No loop", juce::dontSendNotification);
-    sliceLabel.setTooltip (n ? "MIDI key " + noteName (cb::firstNote + loops->globalIndex (step.loop, step.slice)) : juce::String());
+    {
+        const int note = n ? loops->noteFor (step.loop, step.slice, proc.keyLayout()) : -1;
+        juce::String tip;
+        if (note >= 0)
+        {
+            tip = "Played by MIDI key " + noteName (note);
+            if (KeyboardView::macKey (note).isNotEmpty()) tip << " (" << KeyboardView::macKey (note) << " on FL's typing keyboard)";
+        }
+        else if (n) tip = "No key plays this slice. Put it on a key from the Keyboard tab.";
+        sliceLabel.setTooltip (tip);
+    }
     onBtn.setToggleState (step.on, juce::dontSendNotification);
     lockBtn.setToggleState (step.locked, juce::dontSendNotification);
     revBtn.setToggleState (step.reverse, juce::dontSendNotification);
@@ -867,10 +996,10 @@ void DragHandle::paint (juce::Graphics& g)
     using namespace juce;
     auto r = getLocalBounds().toFloat().reduced (1);
     const bool hot = isMouseOver() || dragging;
-    g.setGradientFill (ColourGradient (cyan.withAlpha (hot ? 0.45f : 0.28f), r.getX(), r.getY(),
-                                       pink.withAlpha (hot ? 0.45f : 0.28f), r.getRight(), r.getBottom(), false));
+    g.setGradientFill (ColourGradient (themeA().withAlpha (hot ? 0.45f : 0.28f), r.getX(), r.getY(),
+                                       themeB().withAlpha (hot ? 0.45f : 0.28f), r.getRight(), r.getBottom(), false));
     g.fillRoundedRectangle (r, 10.0f);
-    glowRect (g, r, cyan, 10.0f, hot ? 1.0f : 0.55f);
+    glowRect (g, r, themeA(), 10.0f, hot ? 1.0f : 0.55f);
     // wave glyph
     Path p;
     const float cy = r.getCentreY();
@@ -907,16 +1036,16 @@ void DragHandle::mouseDrag (const juce::MouseEvent& e)
 EditorContent::EditorContent (ChopBloomProcessor& p)
     : proc (p),
       dragHandle (p),
-      pitchKnob (p.apvts, CbID::pitch, "Pitch", cyan, "Moves every loop up or down in semitones without changing the tempo."),
-      volume (p.apvts, CbID::volume, "Out", pink, "Output level."),
+      pitchKnob (p.apvts, CbID::pitch, "Pitch", themeA(), "Moves every loop up or down in semitones without changing the tempo."),
+      volume (p.apvts, CbID::volume, "Out", themeB(), "Output level."),
       stage (p),
-      gate (p.apvts, CbID::gate, "Gate", pink, "How much of each step a slice may ring. Lower is choppier."),
-      nudge (p.apvts, CbID::nudge, "Nudge", pink, "Pushes hits a little late at random for a looser feel."),
-      chance (p.apvts, CbID::chance, "Chance", pink, "How likely each step is to play. Below 100% some hits drop out."),
-      tight (p.apvts, CbID::tighten, "Tight", pink, "Skips the quiet bit at the start of each slice so hits land right on the step."),
-      randPitch (p.apvts, CbID::randPitch, "Rnd Pitch", pink, "How often a hit jumps up or down by an octave, fourth or fifth."),
+      gate (p.apvts, CbID::gate, "Gate", themeB(), "How much of each step a slice may ring. Lower is choppier."),
+      nudge (p.apvts, CbID::nudge, "Nudge", themeB(), "Pushes hits a little late at random for a looser feel."),
+      chance (p.apvts, CbID::chance, "Chance", themeB(), "How likely each step is to play. Below 100% some hits drop out."),
+      tight (p.apvts, CbID::tighten, "Tight", themeB(), "Skips the quiet bit at the start of each slice so hits land right on the step."),
+      randPitch (p.apvts, CbID::randPitch, "Rnd Pitch", themeB(), "How often a hit jumps up or down by an octave, fourth or fifth."),
       wave (p), strip (p), panel (p), keys (p),
-      swing (p.apvts, CbID::swing, "Swing", cyan, "Delays every other step for a shuffle."),
+      swing (p.apvts, CbID::swing, "Swing", themeA(), "Delays every other step for a shuffle."),
       bits (p.apvts, CbID::crushBits, "Bits", Pal::tone, "Lower bit depth for grit."),
       rate (p.apvts, CbID::crushRate, "Rate", Pal::tone, "Lower sample rate for aliasing crunch."),
       tone (p.apvts, CbID::crushTone, "Tone", Pal::tone, "Low-pass filter on the Crush effect."),
@@ -933,7 +1062,7 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
                            "A copy is kept in Music > ChopBloom Renders.");
     dragHandle.onProblem = [this] (const juce::String& m) { showMessage (m); };
     addAndMakeVisible (dragHandle);
-    styleButton (dragMenu, cyan);
+    styleButton (dragMenu, themeA());
     dragMenu.setTooltip ("Length of the dragged audio, and Save WAV.");
     dragMenu.onClick = [this] {
         juce::PopupMenu m;
@@ -954,30 +1083,31 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
     };
     addAndMakeVisible (dragMenu);
 
-    styleButton (randomBtn, pink);
+    styleButton (randomBtn, themeB());
     randomBtn.setTooltip ("New rhythm, new slice choices. Follows the Guide. Locked steps stay put.");
     randomBtn.onClick = [this] { proc.randomize (ChopBloomProcessor::rndAll); afterPatternChange(); };
-    styleButton (rndSamples, cyan);
+    styleButton (rndSamples, themeA());
     rndSamples.setTooltip ("Swap which loop each step uses, keeping the rhythm.");
     rndSamples.onClick = [this] { proc.randomize (ChopBloomProcessor::rndSamples); afterPatternChange(); };
-    styleButton (rndSlices, cyan);
+    styleButton (rndSlices, themeA());
     rndSlices.setTooltip ("Pick new slices from the same loops, keeping the rhythm.");
     rndSlices.onClick = [this] { proc.randomize (ChopBloomProcessor::rndSlices); afterPatternChange(); };
     for (auto* b : { &randomBtn, &rndSamples, &rndSlices }) addAndMakeVisible (*b);
 
     styleButton (playBtn, Pal::width, true);
-    playBtn.setTooltip ("Play the pattern without the DAW running. In a DAW, the pattern follows the DAW's transport.");
+    playBtn.setTooltip ("Play the beat. It never starts from the DAW's play button; with SYNC on and the DAW playing, it locks to the DAW's beat.");
     addAndMakeVisible (playBtn);
     playAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, CbID::play, playBtn);
     tempo.setSliderStyle (juce::Slider::LinearBar);
     tempo.setColour (juce::Slider::trackColourId, Pal::width.withAlpha (0.4f));
     tempo.setColour (juce::Slider::textBoxTextColourId, Pal::text);
-    tempo.setTooltip ("Tempo for the PLAY button. In a DAW, the DAW's tempo is used.");
+    tempo.setTooltip ("Tempo for the beat and the loops. In a DAW with SYNC on, the DAW's tempo is used instead.");
     addAndMakeVisible (tempo);
     tempoAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, CbID::bpm, tempo);
     styleButton (syncBtn, Pal::width, true);
-    syncBtn.setTooltip ("On: follow the DAW's tempo and transport, and stretch loops to its tempo.\n"
-                        "Off: use your own tempo from the box and play with the PLAY button.");
+    syncBtn.setTooltip ("On: follow the DAW's tempo. Loops and the beat are stretched to it.\n"
+                        "Off: use the tempo in the box.\n"
+                        "The beat only plays from PLAY, never from the DAW's play button.");
     syncAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, CbID::sync, syncBtn);
     syncBtn.setVisible (proc.inHost());
     addChildComponent (syncBtn);
@@ -997,8 +1127,8 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
         addAndMakeVisible (b);
         a = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, id, b);
     };
-    combo (guideBox, CbID::guide, guideAtt, cyan, "Guide rhythm for Randomize: its main hits always play and get your punchiest slices.");
-    combo (keyBox, CbID::keyTarget, keyTargetAtt, cyan, "Key for Key Match. Auto uses the first loop that has a key. Picking a key turns Key Match on.");
+    combo (guideBox, CbID::guide, guideAtt, themeA(), "Guide rhythm for Randomize: its main hits always play and get your punchiest slices.");
+    combo (keyBox, CbID::keyTarget, keyTargetAtt, themeA(), "Key for Key Match. Auto uses the first loop that has a key. Picking a key turns Key Match on.");
     keyBox.onChange = [this] {
         if (keyBox.getSelectedId() > 1)
             if (auto* km = proc.apvts.getParameter (CbID::keyMatch)) km->setValueNotifyingHost (1.0f);
@@ -1019,24 +1149,25 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
     addAndMakeVisible (stage);
     for (auto* k : { &gate, &nudge, &chance, &tight, &randPitch }) addAndMakeVisible (*k);
 
-    styleButton (backBtn, cyan);
+    styleButton (backBtn, themeA());
     backBtn.onClick = [this] { closeLoopEditor(); };
-    styleButton (loopMenuBtn, cyan);
+    styleButton (loopMenuBtn, themeA());
     loopMenuBtn.onClick = [this] { openSlotMenu (proc.selectedSlot, &loopMenuBtn); };
     loopTitle.setFont (font (15.0f));
     loopTitle.setColour (juce::Label::textColourId, Pal::text);
     wave.onSliceClicked = [this] (int slice) {
+        if (keys.assignNote >= 0) { assignSlice (proc.selectedSlot, slice); return; }
         auto st = proc.getPattern().steps[(size_t) strip.selected];
         st.loop = proc.selectedSlot; st.slice = slice; st.on = true;
         proc.setStep (strip.selected, st);
     };
-    combo (modeBox, CbID::sliceMode, modeAtt, cyan, "Transient: cut at hits. Loudness: cut where the sound swells back up. "
+    combo (modeBox, CbID::sliceMode, modeAtt, themeA(), "Transient: cut at hits. Loudness: cut where the sound swells back up. "
            "Grid: cut on the beat grid. Equal: a fixed number of equal slices.\nChanging slicing redoes every loop's markers except ones you moved.");
-    combo (gridBox, CbID::grid, gridAtt, cyan, "Grid size for Grid mode.");
+    combo (gridBox, CbID::grid, gridAtt, themeA(), "Grid size for Grid mode.");
     for (auto* sl : { &sens, &count })
     {
         sl->setSliderStyle (juce::Slider::LinearBar);
-        sl->setColour (juce::Slider::trackColourId, cyan.withAlpha (0.4f));
+        sl->setColour (juce::Slider::trackColourId, themeA().withAlpha (0.4f));
         sl->setColour (juce::Slider::textBoxTextColourId, Pal::text);
         addAndMakeVisible (*sl);
     }
@@ -1056,11 +1187,11 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
     for (int i = 0; i < 3; ++i)
     {
         tabBtns[i].setButtonText (tabNames[i]);
-        styleButton (tabBtns[i], i == 0 ? pink : i == 1 ? cyan : Pal::tone);
+        styleButton (tabBtns[i], i == 0 ? themeB() : i == 1 ? themeA() : Pal::tone);
         tabBtns[i].onClick = [this, i] { showTab (i); };
         addAndMakeVisible (tabBtns[i]);
     }
-    rhythmBox.getProperties().set ("accent", (juce::int64) pink.getARGB());
+    rhythmBox.getProperties().set ("accent", (juce::int64) themeB().getARGB());
     for (int i = 0; i < cb::numRhythms; ++i) rhythmBox.addItem (cb::rhythms[i].name, i + 1);
     rhythmBox.setTextWhenNothingSelected (juce::String::fromUTF8 ("Choose\xe2\x80\xa6"));
     rhythmBox.setTooltip ("Pattern library: puts a rhythm on the steps (on/off, ratchets, reverses, fades) and keeps your slice choices.");
@@ -1102,26 +1233,47 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
     lockAll.setTooltip ("Lock every step so randomizing leaves them alone.");
     lockAll.onClick = [this] { proc.setAllLocks (true); afterPatternChange(); };
     unlockAll.onClick = [this] { proc.setAllLocks (false); afterPatternChange(); };
-    for (auto* b : { &prevRhythm, &nextRhythm, &sparkle, &rndClear }) { styleButton (*b, pink); addAndMakeVisible (*b); }
+    for (auto* b : { &prevRhythm, &nextRhythm, &sparkle, &rndClear }) { styleButton (*b, themeB()); addAndMakeVisible (*b); }
     for (auto* b : { &lockAll, &unlockAll }) { styleButton (*b, Pal::output); addAndMakeVisible (*b); }
     addAndMakeVisible (rhythmBox);
-    combo (lengthBox, CbID::length, lengthAtt, pink, "How many steps the sequence has.");
+    combo (lengthBox, CbID::length, lengthAtt, themeB(), "How many steps the sequence has.");
     strip.onSelect = [this] (int i) { selectStep (i); };
     addAndMakeVisible (strip);
     addAndMakeVisible (panel);
-    keys.setTooltip ("Each key plays one slice (C5 plays slice 1, FL Studio naming). Click a key to hear it, or play them from MIDI.");
+    keys.onAssignChanged = [this] (int note) {
+        if (note < 0) { keyHint.setText ("Click a key to hear it and choose it.", juce::dontSendNotification); return; }
+        keyHint.setText ("Now click a slice dot or a waveform slice to put it on " + KeyboardView::macKey (note) + ".", juce::dontSendNotification);
+    };
+    combo (layoutBox, CbID::keyLayout, layoutAtt, themeA(), "Zones: each sample gets 6 keys laid out for FL's typing keyboard "
+           "(sample 1 from Q, sample 2 from 5, sample 3 from Z, sample 4 from G).\nClassic: one run of keys from C5, every key the next slice.");
+    styleButton (resetKeysBtn, themeA());
+    resetKeysBtn.setTooltip ("Go back to automatic slices on every key (spread evenly through each sample).");
+    resetKeysBtn.onClick = [this] {
+        for (int i = 0; i < cb::maxLoops; ++i) if (proc.getLoops()->loops[(size_t) i]) proc.resetKeySlices (i);
+        showMessage ("Keys reset to automatic slices.");
+    };
+    addChildComponent (resetKeysBtn);
+    keyHint.setFont (font (12.0f, false));
+    keyHint.setColour (juce::Label::textColourId, Pal::dimText);
+    keyHint.setText ("Click a key to hear it and choose it.", juce::dontSendNotification);
+    addChildComponent (keyHint);
+    stage.onDot = [this] (int l, int sl) {
+        if (keys.assignNote < 0 || tab != 1) return false;
+        assignSlice (l, sl);
+        return true;
+    };
     addChildComponent (keys);
     for (auto* k : { &swing, &bits, &rate, &tone, &crushLevel, &feedback, &verb, &spaceLevel }) addChildComponent (*k);
     combo (timeBox, CbID::delayDiv, timeAtt, Pal::space, "Delay time, synced to the tempo.");
 
     // ---- bottom bar
-    styleButton (presetBtn, cyan);
+    styleButton (presetBtn, themeA());
     presetBtn.setTooltip ("Presets: slicing, feel, effects and steps. They never load audio.");
     presetBtn.onClick = [this] { openPresetMenu(); };
     addAndMakeVisible (presetBtn);
     filterBox.addItemList ({ "All", "Factory", "User" }, 1);
     filterBox.setSelectedId (1, juce::dontSendNotification);
-    filterBox.getProperties().set ("accent", (juce::int64) cyan.getARGB());
+    filterBox.getProperties().set ("accent", (juce::int64) themeA().getARGB());
     filterBox.setTooltip ("Show factory presets, your own, or both.");
     addAndMakeVisible (filterBox);
     prevPreset.onClick = [this] { stepPreset (-1); };
@@ -1165,8 +1317,15 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
                 if (r == 1) { closeLoopEditor(); proc.clearAll(); afterPatternChange(); }
             }));
     };
-    for (auto* b : { &prevPreset, &nextPreset, &savePreset, &shareBtn }) { styleButton (*b, cyan); addAndMakeVisible (*b); }
+    for (auto* b : { &prevPreset, &nextPreset, &savePreset, &shareBtn }) { styleButton (*b, themeA()); addAndMakeVisible (*b); }
     for (auto* b : { &undoBtn, &redoBtn, &clearAllBtn }) { styleButton (*b, Pal::output); addAndMakeVisible (*b); }
+    styleButton (colourBtn, themeB());
+    colourBtn.setTooltip ("Change ChopBloom's colours. Saved for every ChopBloom.");
+    colourBtn.onClick = [this] { colourPanel.setVisible (! colourPanel.isVisible()); colourPanel.toFront (true); };
+    addAndMakeVisible (colourBtn);
+    colourPanel.onChanged = [this] (const Theme& before) { applyTheme (before); };
+    colourPanel.onClose = [this] { colourPanel.setVisible (false); };
+    addChildComponent (colourPanel);
     message.setFont (font (12.5f, false));
     message.setColour (juce::Label::textColourId, Pal::width);
     message.setJustificationType (juce::Justification::centredLeft);
@@ -1178,6 +1337,45 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
     selectStep (0);
     showTab (0);
     setSize (ChopBloomEditor::baseW, ChopBloomEditor::baseH);
+}
+
+void EditorContent::assignSlice (int loop, int slice)
+{
+    const int note = keys.assignNote;
+    if (note < 0) return;
+    const int zoneLoop = note >= 60 ? (note - 60) / cb::zoneKeys : 2 + (note - 48) / cb::zoneKeys;
+    if (zoneLoop != loop)
+    {
+        showMessage ("Key " + KeyboardView::macKey (note) + " belongs to sample " + juce::String (zoneLoop + 1)
+                     + ". Pick a slice from sample " + juce::String (zoneLoop + 1) + ".");
+        return;
+    }
+    proc.setKeySlice (loop, note - cb::zoneStart[loop], slice);
+    proc.audition (loop, slice);
+    showMessage ("Slice " + juce::String (slice + 1) + " of sample " + juce::String (loop + 1) + " is now on "
+                 + KeyboardView::macKey (note) + ".");
+    keys.assignNote = -1;
+    keys.onAssignChanged (-1);
+    keys.repaint();
+}
+
+void EditorContent::applyTheme (const Theme& before)
+{
+    // buttons, boxes and knobs keep their accent as a property: swap the old theme colours for the new ones
+    const auto& now = Theme::current();
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c) {
+        auto& props = c.getProperties();
+        if (props.contains ("accent"))
+        {
+            const auto argb = (juce::uint32) (juce::int64) props["accent"];
+            for (int i : { (int) Theme::accentA, (int) Theme::accentB })
+                if (argb == before.c[i].getARGB()) props.set ("accent", (juce::int64) now.c[i].getARGB());
+        }
+        for (auto* child : c.getChildren()) walk (*child);
+    };
+    walk (*this);
+    repaint();
+    for (auto* child : getChildren()) child->repaint();
 }
 
 void EditorContent::updateTempoDisplay()
@@ -1226,6 +1424,10 @@ void EditorContent::updateVisibility()
                                 (juce::Component*) &rhythmBox, (juce::Component*) &lengthBox, (juce::Component*) &strip, (juce::Component*) &panel })
         c->setVisible (seq);
     keys.setVisible (tab == 1);
+    layoutBox.setVisible (tab == 1);
+    resetKeysBtn.setVisible (tab == 1 && proc.keyLayout() == cb::layoutZones);
+    keyHint.setVisible (tab == 1 && proc.keyLayout() == cb::layoutZones);
+    if (tab != 1 && keys.assignNote >= 0) { keys.assignNote = -1; keys.onAssignChanged (-1); }
     for (juce::Component* c : { (juce::Component*) &swing, (juce::Component*) &bits, (juce::Component*) &rate, (juce::Component*) &tone,
                                 (juce::Component*) &crushLevel, (juce::Component*) &feedback, (juce::Component*) &verb,
                                 (juce::Component*) &spaceLevel, (juce::Component*) &timeBox })
@@ -1496,6 +1698,15 @@ void EditorContent::tick()
     const int v = proc.patternVersion.load();
     if (v != lastPatternVersion) { lastPatternVersion = v; strip.repaint(); stage.repaint(); panel.refresh(); }
     if (proc.currentRhythm != lastRhythm) refreshRhythmBox();
+    if (proc.keyLayout() != lastLayout)
+    {
+        lastLayout = proc.keyLayout();
+        keys.assignNote = -1;
+        keys.onAssignChanged (-1);
+        updateVisibility();
+        keys.repaint();
+        panel.refresh();
+    }
     const auto loops = proc.getLoops();
     if (loops.get() != lastLoops)
     {
@@ -1528,7 +1739,8 @@ void EditorContent::tick()
 void EditorContent::paint (juce::Graphics& g)
 {
     using namespace juce;
-    g.setGradientFill (ColourGradient (Colour (0xff14112e), 0, 0, Colour (0xff07071a), 0, (float) getHeight(), false));
+    const auto bg = Theme::current().c[Theme::background];
+    g.setGradientFill (ColourGradient (bg, 0, 0, bg.darker (0.7f), 0, (float) getHeight(), false));
     g.fillAll();
 
     // top bar labels
@@ -1540,9 +1752,9 @@ void EditorContent::paint (juce::Graphics& g)
 
     // stage
     const Rectangle<float> st (20, 72, 1140, 330);
-    g.setColour (stageBg);
+    g.setColour (themeStage());
     g.fillRoundedRectangle (st, 14.0f);
-    g.setGradientFill (ColourGradient (cyan.withAlpha (0.10f), st.getX(), st.getY(), pink.withAlpha (0.10f), st.getRight(), st.getBottom(), false));
+    g.setGradientFill (ColourGradient (themeA().withAlpha (0.10f), st.getX(), st.getY(), themeB().withAlpha (0.10f), st.getRight(), st.getBottom(), false));
     g.fillRoundedRectangle (st, 14.0f);
     g.setColour (Colour (0x22ffffff));
     g.drawRoundedRectangle (st, 14.0f, 1.0f);
@@ -1555,7 +1767,7 @@ void EditorContent::paint (juce::Graphics& g)
         g.drawText ("SLICES", 520, 362, 50, 26, Justification::centredLeft);
         g.drawText ("GRID", 714, 362, 40, 26, Justification::centredLeft);
         g.setFont (font (10.5f, false));
-        g.drawText ("MIDI: C5 = slice 1", 990, 362, 154, 26, Justification::centredRight);
+        g.drawText (proc.keyLayout() == cb::layoutZones ? "Keys: see the Keyboard tab" : "Keys: C5 = slice 1", 960, 362, 184, 26, Justification::centredRight);
     }
 
     // bottom panel
@@ -1564,6 +1776,12 @@ void EditorContent::paint (juce::Graphics& g)
     g.fillRoundedRectangle (bp, 12.0f);
     g.setColour (Colour (0x1fffffff));
     g.drawRoundedRectangle (bp, 12.0f, 1.0f);
+    if (tab == 1)
+    {
+        g.setColour (Pal::dimText);
+        g.setFont (font (10.5f));
+        g.drawText ("KEY LAYOUT", 420, 410, 102, 28, Justification::centredRight);
+    }
     if (tab == 0)
     {
         g.setColour (Pal::dimText);
@@ -1573,7 +1791,7 @@ void EditorContent::paint (juce::Graphics& g)
     if (tab == 2)
     {
         g.setFont (font (12.5f));
-        g.setColour (cyan);     g.drawText ("GROOVE", 40, 456, 120, 16, Justification::centredLeft);
+        g.setColour (themeA());     g.drawText ("GROOVE", 40, 456, 120, 16, Justification::centredLeft);
         g.setColour (Pal::tone); g.drawText ("CRUSH", 190, 456, 120, 16, Justification::centredLeft);
         g.setColour (Pal::space); g.drawText ("SPACE", 600, 456, 120, 16, Justification::centredLeft);
         g.setColour (Pal::dimText);
@@ -1588,7 +1806,7 @@ void EditorContent::paint (juce::Graphics& g)
 
     // bottom bar: logo
     g.setFont (font (22.0f));
-    g.setGradientFill (ColourGradient (cyan, 20, 0, pink, 200, 0, false));
+    g.setGradientFill (ColourGradient (themeA(), 20, 0, themeB(), 200, 0, false));
     g.drawText ("CHOPBLOOM", 20, 676, 220, 32, Justification::centredLeft);
 }
 
@@ -1658,7 +1876,99 @@ void EditorContent::resized()
     undoBtn.setBounds (850, 676, 64, 32);
     redoBtn.setBounds (918, 676, 64, 32);
     clearAllBtn.setBounds (1066, 676, 94, 32);
+    colourBtn.setBounds (990, 676, 70, 32);
+    colourPanel.setBounds (700, 330, 460, 340);
+    layoutBox.setBounds (530, 410, 120, 28);
+    resetKeysBtn.setBounds (658, 410, 100, 28);
+    keyHint.setBounds (766, 410, 394, 28);
 }
+// ================================================================== colour editor
+ColourPanel::ColourPanel()
+{
+    for (int i = 0; i < Theme::numColours; ++i)
+    {
+        swatches[i].setTooltip ("Change " + juce::String (Theme::names[i]).toLowerCase() + ".");
+        swatches[i].onClick = [this, i] { pick (i); };
+        addAndMakeVisible (swatches[i]);
+    }
+    presetBox.addItemList ({ "Default", "Midnight", "Sunset", "Mono" }, 1);
+    presetBox.setTextWhenNothingSelected ("Themes");
+    presetBox.onChange = [this] { if (presetBox.getSelectedId() > 0) set (Theme::preset (presetBox.getSelectedId() - 1)); };
+    addAndMakeVisible (presetBox);
+    styleButton (resetBtn, Pal::output);
+    resetBtn.setTooltip ("Back to ChopBloom's own colours.");
+    resetBtn.onClick = [this] { set (Theme::preset (0)); presetBox.setSelectedId (0, juce::dontSendNotification); };
+    styleButton (closeBtn, Pal::output);
+    closeBtn.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible (resetBtn);
+    addAndMakeVisible (closeBtn);
+}
+
+void ColourPanel::paint (juce::Graphics& g)
+{
+    using namespace juce;
+    auto r = getLocalBounds().toFloat();
+    g.setColour (Colour (0xf2100d26));
+    g.fillRoundedRectangle (r, 12.0f);
+    g.setColour (Colour (0x40ffffff));
+    g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f);
+    g.setColour (Pal::text);
+    g.setFont (font (15.0f));
+    g.drawText ("COLORS", 18, 10, 200, 26, Justification::centredLeft);
+    g.setFont (font (12.0f, false));
+    const auto& t = Theme::current();
+    for (int i = 0; i < Theme::numColours; ++i)
+    {
+        const auto b = swatches[i].getBounds().toFloat();
+        g.setColour (Pal::text);
+        g.drawText (Theme::names[i], 18 + (i % 2) * 220, (int) b.getY(), 100, (int) b.getHeight(), Justification::centredLeft);
+        g.setColour (t.c[i]);
+        g.fillRoundedRectangle (b.reduced (2.0f), 6.0f);
+        g.setColour (Colour (0x60ffffff));
+        g.drawRoundedRectangle (b.reduced (2.0f), 6.0f, 1.0f);
+    }
+}
+
+void ColourPanel::resized()
+{
+    for (int i = 0; i < Theme::numColours; ++i)
+        swatches[i].setBounds (120 + (i % 2) * 220, 50 + (i / 2) * 52, 96, 40);
+    presetBox.setBounds (18, getHeight() - 52, 150, 34);
+    resetBtn.setBounds (getWidth() - 200, getHeight() - 52, 84, 34);
+    closeBtn.setBounds (getWidth() - 104, getHeight() - 52, 86, 34);
+    for (auto& s : swatches) s.setAlpha (0.01f); // the swatch colour is painted by the panel
+}
+
+void ColourPanel::pick (int which)
+{
+    editing = which;
+    auto sel = std::make_unique<juce::ColourSelector> (juce::ColourSelector::showColourAtTop | juce::ColourSelector::editableColour
+                                                       | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace);
+    sel->setSize (300, 360);
+    sel->setCurrentColour (Theme::current().c[which], juce::dontSendNotification);
+    sel->addChangeListener (this);
+    selector = sel.get();
+    juce::CallOutBox::launchAsynchronously (std::move (sel), swatches[which].getScreenBounds(), nullptr);
+}
+
+void ColourPanel::changeListenerCallback (juce::ChangeBroadcaster* source)
+{
+    auto* sel = dynamic_cast<juce::ColourSelector*> (source);
+    if (sel == nullptr || editing < 0) return;
+    auto t = Theme::current();
+    t.c[editing] = sel->getCurrentColour().withAlpha (1.0f);
+    set (t);
+}
+
+void ColourPanel::set (const Theme& t)
+{
+    const Theme before = Theme::current();
+    Theme::current() = t;
+    Theme::current().save();
+    if (onChanged) onChanged (before);
+    repaint();
+}
+
 } // namespace cbui
 
 // ================================================================== editor

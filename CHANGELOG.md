@@ -1,0 +1,22 @@
+# Changelog
+
+## 1.2.0
+
+- **Key layouts.** New **Zones** layout: each sample gets 6 keys laid out for FL Studio's typing keyboard (sample 1 from Q, sample 2 from 5, sample 3 from Z, sample 4 from G), so all 4 samples fit on the Mac keyboard at once. Choose which slice each key plays from the Keyboard tab; **Reset keys** goes back to automatic. **Classic** keeps the old layout (C5 up, every key the next slice). Projects saved before 1.2.0 open in Classic.
+- **SYNC** now only means "follow the DAW's tempo". Off uses the tempo box.
+- **The beat only plays from PLAY**, never from the DAW's play button, so Song mode plays only your clips. With PLAY on, SYNC on and the DAW playing, the beat locks to the DAW's beat grid.
+- **Colour editor** (Colors button): background, stage, accents and sample colours, 4 themes and Reset, saved for every ChopBloom.
+- Pointing at a step's slice number shows which key plays that slice.
+- Fixed: the test runner crashed when started without a screenshots folder.
+
+## 1.1.0
+
+- Moved to its own repository (from voxbloom).
+- Slices start at C5 (FL Studio naming), and keys are labelled the FL Studio way.
+- SYNC button and host tempo display; `92 → 136 BPM` under each loop.
+- Keys you play light up on the keyboard, the slice dots and the waveform.
+- Full loop names under the orbs; round ▾ button.
+
+## 1.0.0
+
+- First release, built in the voxbloom repository alongside BeatBloom.

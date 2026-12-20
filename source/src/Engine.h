@@ -8,6 +8,12 @@
 namespace cb
 {
 constexpr int maxLoops = 4, maxSteps = 32, maxSlices = 64, maxVoices = 32, firstNote = 60; // C5 in FL Studio naming (middle C)
+
+// Key layouts. Classic: one long run of keys from C5, every key the next slice.
+// Zones: each loop gets its own 6 keys, laid out for FL's typing keyboard (Q = C5, Z = C4).
+enum KeyLayout { layoutClassic = 0, layoutZones = 1 };
+constexpr int zoneKeys = 6;
+constexpr int zoneStart[maxLoops] = { 60, 66, 48, 54 }; // Q 2 W 3 E R | 5 T 6 Y 7 U | Z S X D C V | G B H N J M
 constexpr double kPi = 3.14159265358979323846;
 
 enum SliceMode { transient = 0, rms, grid, count };
@@ -25,6 +31,7 @@ struct Loop
     int key = -1;          // detected: 0 = C .. 11 = B, -1 = no clear key (drums)
     bool minor = false;
     int keyOverride = -1;  // -1 = use the detected key, 0..11 major, 12..23 minor
+    std::array<int, zoneKeys> keySlices { -1, -1, -1, -1, -1, -1 }; // Zones layout: -1 = pick automatically
     int userShift = 0;     // semitones the user added
     float keyShift = 0;    // semitones Key Match added
     bool stretch = true;   // follow the DAW tempo
@@ -45,6 +52,15 @@ struct Loop
         return length() > 0 ? (int) ((juce::int64) originalPos * playLength() / length()) : 0;
     }
     int effectiveKey() const { return keyOverride >= 0 ? keyOverride % 12 : key; }
+    // the slice a zone key plays: your choice, or slices spread evenly through the loop
+    int keySlice (int k) const
+    {
+        const int n = numSlices();
+        if (k < 0 || k >= zoneKeys || n == 0) return -1;
+        if (keySlices[(size_t) k] >= 0 && keySlices[(size_t) k] < n) return keySlices[(size_t) k];
+        if (n <= zoneKeys) return k < n ? k : -1;
+        return juce::jlimit (0, n - 1, (int) std::lround ((double) k * n / zoneKeys));
+    }
     bool effectiveMinor() const { return keyOverride >= 0 ? keyOverride >= 12 : minor; }
     float totalShift() const { return keyShift + (float) userShift; }
 };
@@ -56,6 +72,10 @@ struct LoopSet
     bool isEmpty() const;
     // global slice number (MIDI key order) -> loop and slice
     bool locate (int global, int& loop, int& slice) const;
+    // which loop and slice a MIDI note plays in a key layout
+    bool mapNote (int note, int layout, int& loop, int& slice) const;
+    // the first note that plays this slice, or -1 when no key does
+    int noteFor (int loop, int slice, int layout) const;
     int globalIndex (int loop, int slice) const;
 };
 
@@ -87,6 +107,7 @@ struct Params
     float feedback = 0.35f, verb = 0.5f, spaceLevelDb = 0;
     float bpm = 120;
     bool play = false;
+    int keyLayout = layoutZones;
 };
 
 struct TimeInfo { bool playing = false; double ppq = 0, bpm = 120; };

@@ -39,6 +39,32 @@ bool LoopSet::locate (int global, int& loop, int& slice) const
     return false;
 }
 
+bool LoopSet::mapNote (int note, int layout, int& loop, int& slice) const
+{
+    if (layout == layoutClassic) return locate (note - firstNote, loop, slice);
+    for (int i = 0; i < maxLoops; ++i)
+    {
+        const int k = note - zoneStart[i];
+        if (k < 0 || k >= zoneKeys) continue;
+        const auto& l = loops[(size_t) i];
+        if (! l) return false;
+        const int s = l->keySlice (k);
+        if (s < 0) return false;
+        loop = i; slice = s;
+        return true;
+    }
+    return false;
+}
+
+int LoopSet::noteFor (int loop, int slice, int layout) const
+{
+    if (loop < 0 || loop >= maxLoops || ! loops[(size_t) loop]) return -1;
+    if (layout == layoutClassic) return firstNote + globalIndex (loop, slice);
+    for (int k = 0; k < zoneKeys; ++k)
+        if (loops[(size_t) loop]->keySlice (k) == slice) return zoneStart[loop] + k;
+    return -1;
+}
+
 int LoopSet::globalIndex (int loop, int slice) const
 {
     int n = 0;
@@ -620,7 +646,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
             else if (ev.kind == 1)
             {
                 int l = 0, sl = 0;
-                if (loops && loops->locate (ev.note - firstNote, l, sl))
+                if (loops && loops->mapNote (ev.note, prm.keyLayout, l, sl))
                 {
                     for (auto& v : voices) if (v.active && v.note == ev.note && v.release < 0) { v.release = 0; v.releaseLen = (int) (sr * 0.003); }
                     startVoice (l, sl, pos, 0, false, 0, 0.3f + 0.7f * ev.vel, 1 << 30, 0, false, ev.note);

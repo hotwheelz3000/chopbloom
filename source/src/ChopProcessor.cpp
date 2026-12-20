@@ -63,6 +63,8 @@ APVTS::ParameterLayout ChopBloomProcessor::createLayout()
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " BPM"; })));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { CbID::play, 1 }, "Play", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { CbID::sync, 1 }, "Sync", true));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { CbID::keyLayout, 1 }, "Key Layout",
+                                                         StringArray { "Classic", "Zones" }, cb::layoutZones));
     return { p.begin(), p.end() };
 }
 
@@ -118,6 +120,7 @@ cb::Params ChopBloomProcessor::currentParams() const
     p.spaceLevelDb = v (CbID::spaceLevel);
     p.bpm = v (CbID::bpm);
     p.play = v (CbID::play) > 0.5f;
+    p.keyLayout = (int) v (CbID::keyLayout);
     return p;
 }
 
@@ -158,12 +161,11 @@ void ChopBloomProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         if (auto pos = ph->getPosition())
         {
             if (auto b = pos->getBpm()) hostBpm = *b;
-            if (sync)
-            {
-                if (auto b = pos->getBpm()) { t.bpm = *b; params.bpm = (float) *b; }
-                if (auto q = pos->getPpqPosition()) t.ppq = *q;
-                t.playing = pos->getIsPlaying() && pos->getPpqPosition().hasValue();
-            }
+            // SYNC: use the DAW's tempo (loops are stretched to it too)
+            if (sync && hostBpm.load() > 0) params.bpm = (float) hostBpm.load();
+            // the beat only plays from PLAY; while the DAW is also playing it locks to the DAW's beat grid
+            if (sync && params.play && pos->getIsPlaying())
+                if (auto q = pos->getPpqPosition()) { t.ppq = *q; t.playing = true; t.bpm = params.bpm; }
         }
     if (! t.playing) t.bpm = params.bpm;
     engine.setParams (params);
@@ -316,7 +318,37 @@ bool ChopBloomProcessor::isSynced() const
 
 double ChopBloomProcessor::targetBpm() const
 {
+    // SYNC on in a DAW: the DAW's tempo. Otherwise the tempo box.
     return isSynced() ? hostBpm.load() : (double) apvts.getRawParameterValue (CbID::bpm)->load();
+}
+
+bool ChopBloomProcessor::isSliceHeld (int loop, int slice) const
+{
+    const auto loops = getLoops();
+    const int layout = (int) apvts.getRawParameterValue (CbID::keyLayout)->load();
+    const juce::uint64 words[2] = { heldLow.load(), heldHigh.load() };
+    for (int w = 0; w < 2; ++w)
+        for (juce::uint64 bits = words[w]; bits != 0; bits &= bits - 1)
+        {
+            int b = 0;
+            while (((bits >> b) & 1u) == 0) ++b;
+            int l = -1, sl = -1;
+            if (loops->mapNote (w * 64 + b, layout, l, sl) && l == loop && sl == slice) return true;
+        }
+    return false;
+}
+
+int ChopBloomProcessor::keyLayout() const { return (int) apvts.getRawParameterValue (CbID::keyLayout)->load(); }
+
+void ChopBloomProcessor::setKeySlice (int slot, int key, int slice)
+{
+    if (key < 0 || key >= cb::zoneKeys) return;
+    changeLoop (slot, [key, slice] (cb::Loop& l) { l.keySlices[(size_t) key] = slice; });
+}
+
+void ChopBloomProcessor::resetKeySlices (int slot)
+{
+    changeLoop (slot, [] (cb::Loop& l) { l.keySlices.fill (-1); });
 }
 
 void ChopBloomProcessor::RenderThread::add (RenderJob job)
@@ -943,6 +975,9 @@ juce::ValueTree ChopBloomProcessor::captureState (bool includeLoops)
         juce::StringArray starts;
         for (int st : l->slices) starts.add (juce::String (st));
         x.setProperty ("slices", starts.joinIntoString (","), nullptr);
+        juce::StringArray keys;
+        for (int k : l->keySlices) keys.add (juce::String (k));
+        x.setProperty ("keySlices", keys.joinIntoString (","), nullptr);
         if (l->original)
         {
             // keep the user's audio with the project, compressed losslessly
@@ -969,7 +1004,18 @@ void ChopBloomProcessor::restoreState (const juce::ValueTree& s, bool includeLoo
 {
     ++ignoreSliceChanges;
     const auto params = s.getChildWithName (apvts.state.getType());
-    if (params.isValid()) apvts.replaceState (params);
+    if (params.isValid())
+    {
+        const int layoutBefore = keyLayout();
+        bool hasLayout = false; // checked first: replaceState adds any missing parameters to the tree
+        for (const auto& c : params)
+            if (c.getProperty ("id").toString() == CbID::keyLayout) hasLayout = true;
+        apvts.replaceState (params.createCopy());
+        // projects and kits saved before the Zones layout keep the keys they were made with
+        if (! hasLayout)
+            if (auto* p = apvts.getParameter (CbID::keyLayout))
+                p->setValueNotifyingHost (p->convertTo0to1 ((float) (includeLoops ? cb::layoutClassic : layoutBefore)));
+    }
     dragBars = juce::jlimit (1, 8, (int) s.getProperty ("dragBars", 2));
 
     auto set = std::make_shared<cb::LoopSet>();
@@ -1014,6 +1060,10 @@ void ChopBloomProcessor::restoreState (const juce::ValueTree& s, bool includeLoo
         for (auto& t : juce::StringArray::fromTokens (x.getProperty ("slices").toString(), ",", ""))
             if (t.isNotEmpty()) starts.push_back (t.getIntValue());
         if (! starts.empty() && starts.front() == 0 && starts.back() < l->length()) { l->slices = starts; l->leads.clear(); }
+        {
+            const auto keys = juce::StringArray::fromTokens (x.getProperty ("keySlices").toString(), ",", "");
+            for (int k = 0; k < cb::zoneKeys && k < keys.size(); ++k) l->keySlices[(size_t) k] = juce::jmax (-1, keys[k].getIntValue());
+        }
         set->loops[(size_t) slot] = l;
     }
     if (includeLoops) publish (set);

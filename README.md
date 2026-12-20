@@ -1,27 +1,83 @@
 # ChopBloom
 
-A sample slicer instrument for macOS (AU, VST3 + desktop app) by Hotwheelz Audio. Universal (Apple Silicon + Intel), macOS 10.13+.
+A sample slicer instrument for macOS (AU, VST3 and a desktop app) by Hotwheelz Audio. Load your own loops, slice them, build a new beat from the slices, play the slices from your keys and drag the result into your DAW. Universal (Apple Silicon and Intel), macOS 10.13 or later.
 
-**Download:** the latest `.pkg` is on the [Releases](https://github.com/hotwheelz3000/chopbloom/releases/latest) page. It's unsigned: right-click the .pkg > Open (or System Settings > Privacy & Security > Open Anyway). ChopBloom is an instrument, so look for it under instruments (Hotwheelz Audio) in your DAW.
+**Download:** the latest `.pkg` is on the [Releases](https://github.com/hotwheelz3000/chopbloom/releases/latest) page. It's unsigned: right-click the .pkg > Open (or System Settings > Privacy & Security > Open Anyway). ChopBloom is an instrument, so look for it under instruments (Hotwheelz Audio) in your DAW. If you update while your DAW is open, quit and reopen the DAW so it loads the new version.
 
 ![ChopBloom](docs/ChopBloom_UI.png)
 
-- **Layout:** the top bar has **Drag Audio to DAW**, **Randomize** (with **Samples** and **Slices**), **PLAY**, the **Guide**, the **Key** and the **Pitch** and **Out** knobs. The middle shows your loops as orbs with their slices as dots, joined in the order the sequence plays them; the Feel knobs sit in its corner. Below are the **Sequence**, **Keyboard** and **Effects** tabs, and the bottom bar holds presets, Save, Share, Undo, Redo and Clear All.
-- **Up to 4 of your own loops.** Click an empty orb, or drop WAV, AIFF, FLAC or MP3 files on the window (they go to the nearest orb). No loops come with it. Loops are capped at 60 seconds. Right-click an orb for its menu; double-click it to edit its slices.
-- **Slicing** (in the loop editor): Transient (cuts at hits), Loudness (cuts where the sound swells back up), Grid (1/4 to 1/32 of the detected tempo) or Equal (2 to 64 slices). Drag markers to move them, double-click to add one, right-click to remove one. A loop whose markers you've edited is tagged **Edited**, and slicing changes leave it alone; **Re-slice this loop** in its menu goes back to automatic markers.
-- **Tempo.** Each loop's tempo comes from a number followed by "bpm" in the file name, otherwise from its length; fix it with **Set loop tempo**, **Double** or **Half** in its menu. Loops are time-stretched to the song tempo (the DAW's, or the PLAY tempo in the desktop app) with their pitch kept, in the background, using [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT, vendored in `source/third_party/signalsmith`). Stretching is limited to 2x faster or slower and the loop editor shows `!` when that limit is hit. Turn off **Stretch to song tempo** per loop to keep it as recorded.
-- **Key and pitch.** **Key Match** shifts loops to the key picked in **Key** (or, on Auto, the first loop that has one) without changing their speed; drum loops are left alone. Picking a key turns Key Match on. **Pitch** moves everything up or down to 12 semitones, also without a speed change. The song key is shown above the Key box. Each loop's menu can also set its key by hand and add its own shift.
-- **Randomize** makes a new rhythm and new slice choices; **Samples** only swaps which loop each step uses, **Slices** only picks new slices. The **Guide** (Kick, Boom Bap, Half-time, Trap, Breakbeat) steers it: its main hits always play and get your punchiest slices. Locked steps are never changed.
-- **Sequence tab:** 8, 16 or 32 steps shown as coloured waveform blocks. The **Pattern** library has 16 rhythms (‹ › to step through them) that set on/off, ratchets, reverses and fades while keeping your slices. **✦** randomizes just the rhythm, and **Rnd / Clear** randomizes or clears one part (rhythm, slices, samples, pitch, ratchets, fades, sends, reverses). Per step: slice, on/off, lock, reverse, ratchet (1 to 4 hits), repitch (±12 semitones), fade in, fade out, send (Dry, Crush, Space) and **Split**.
-- **Keyboard tab:** each key shows the slice it plays; click to hear it. **C5** (FL Studio naming, MIDI note 60) plays slice 1 of loop 1, and every key above it, black and white, plays the next slice in order, across loops. Key names follow FL Studio (middle C = C5). Keys you play from MIDI light up on the keyboard, on the loop's slice dots and in the loop editor's waveform while held.
+## Quick start (FL Studio)
+
+1. Add ChopBloom as an instrument and click an empty orb (or drop audio files on the window) to load up to 4 loops.
+2. Press **PLAY** to hear the beat. Press **RANDOMIZE** until you like it, then fine-tune steps in the **Sequence** tab.
+3. Drag **Drag Audio to DAW** onto a Playlist track. The beat goes in as a normal audio clip, so Song mode plays it like any other audio.
+4. Play single slices from your keys: with FL's typing keyboard on, **Q** is sample 1's first slice (see [Keys](#keys)).
+
+## The screen
+
+- **Top bar:** Drag Audio to DAW (the round ▾ next to it sets the length and has Save WAV), the tempo box with **SYNC**, **PLAY**, **RANDOMIZE** with **Samples** and **Slices**, the **Guide**, the **Key** (with the song key above it), and the **Pitch** and **Out** knobs.
+- **Middle:** your loops as orbs, their slices as dots, joined in the order the beat plays them. Under each orb: the file name, the tempo it's stretched to (for example `92 → 136 BPM`), its key and its number of slices. The Feel knobs sit in the corner. Click an empty orb to load a sample, double-click a loop to edit its slices, right-click for its menu.
+- **Bottom tabs:** **Sequence**, **Keyboard** and **Effects**.
+- **Bottom bar:** presets (with a Factory / User filter), Save, Share, Undo, Redo, **Colors** and Clear All.
+
+## Features
+
+- **Up to 4 of your own loops.** WAV, AIFF, FLAC or MP3, up to 60 seconds each. No loops come with ChopBloom.
+- **Slicing** (in the loop editor): Transient (cuts at hits), Loudness (cuts where the sound swells back up), Grid (1/4 to 1/32 of the loop's tempo) or Equal (2 to 64 slices). Drag markers to move them, double-click to add one, right-click to remove one. A loop whose markers you moved is tagged **Edited**, and slicing changes leave it alone; **Re-slice this loop** in its menu goes back to automatic markers.
+- **Loop tempo.** Each loop's tempo comes from a number followed by "bpm" in the file name, otherwise from its length. Fix it with **Set loop tempo**, **Double** or **Half** in the loop's menu. Loops are time-stretched to the song tempo with their pitch kept, using [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) (MIT, vendored in `source/third_party/signalsmith`). Stretching is limited to 2x faster or slower, and the tempo shows `!` when that limit is hit. Turn off **Stretch to song tempo** per loop to keep it as recorded.
+- **Key and Pitch.** **Key Match** shifts loops to the key picked in **Key** (or, on Auto, the first loop that has one) without changing their speed; drum loops are left alone. Picking a key turns Key Match on. **Pitch** moves everything up to 12 semitones up or down, also without a speed change. Each loop's menu can set its key by hand and add its own shift.
+- **Randomize** makes a new rhythm and new slice choices; **Samples** only swaps which loop each step uses, **Slices** only picks new slices from the same loops. The **Guide** (Kick, Boom Bap, Half-time, Trap, Breakbeat) steers it: its main hits always play and get your punchiest slices. Locked steps are never changed.
+- **Sequence tab:** 8, 16 or 32 steps shown as coloured waveform blocks. The **Pattern** library has 16 rhythms (‹ › steps through them) that set on/off, ratchets, reverses and fades while keeping your slices. **✦** randomizes just the rhythm, and **Rnd / Clear** randomizes or clears one part (rhythm, slices, samples, pitch, ratchets, fades, sends, reverses). Per step: slice, on/off, lock, reverse, ratchet (1 to 4 hits), repitch (±12 semitones), fade in, fade out, send (Dry, Crush, Space) and **Split**.
 - **Effects tab:** Swing, Crush (bits, sample rate, tone, level) and Space (tempo-synced ping-pong delay into a reverb).
 - **Feel:** Gate (how long each slice rings), Nudge, Chance, Tight (skips the quiet bit before each hit) and Random Pitch. Random choices are seeded, so a pattern plays the same way every time.
 - **Undo / Redo** for sequence changes (Cmd+Z, Cmd+Shift+Z). **Clear All** removes every loop and resets the sequence after asking.
-- **Drag to DAW:** drag the handle onto a track to drop 1, 2, 4 or 8 bars (pick in the ▾ menu) as a 24-bit WAV, effects and tails included. A copy is kept in `~/Music/ChopBloom Renders`; **Save WAV** in the same menu shows it in Finder.
-- **Presets:** 100 factory presets in 10 groups plus user presets (`.cbpreset`, saved in `~/Library/Application Support/Hotwheelz Audio/ChopBloom/Presets`), with a Factory / User filter. Presets hold slicing, feel, effects and step settings only and apply them to whatever loops are loaded; they never load audio. Your DAW project keeps your loops inside it (lossless FLAC), so moving or deleting the original files doesn't break it.
+- **Drag Audio to DAW:** drop 1, 2, 4 or 8 bars as a 24-bit WAV, effects and tails included. A copy is kept in `~/Music/ChopBloom Renders`; **Save WAV** in the ▾ menu shows it in Finder.
+- **Presets:** 100 factory presets in 10 groups, plus your own (`.cbpreset`). Presets hold slicing, feel, effects and step settings only, and apply them to whatever loops are loaded; they never load audio.
 - **Share:** saves the whole kit, loops included, as one `.cbshare` file in `~/Music/ChopBloom Shared`. Open one from the preset menu (**Shared kits**) or drop it on the window.
-- **SYNC** (in a DAW): on by default. ChopBloom follows the DAW's tempo and transport, shows the DAW tempo (for example `136 BPM · Host`) and stretches loops to it. Turn it off to use your own tempo from the box and play with **PLAY**. Under each loop, `92 → 136 BPM` shows the loop's own tempo and the tempo it's stretched to.
-- In the desktop app, use **PLAY** and the tempo box.
+- **Projects:** your DAW project keeps your loops inside it (lossless FLAC), so moving or deleting the original files doesn't break it.
+
+## Tempo, SYNC and PLAY
+
+- **SYNC on** (in a DAW, the default): ChopBloom uses the DAW's tempo, shown as for example `136 BPM · Host`. Loops and the beat are stretched to it.
+- **SYNC off:** ChopBloom uses the tempo you type in the box. In the desktop app there's no SYNC button; the box is always used.
+- **The beat only plays from PLAY.** The DAW's play button never starts it, so in Song mode only your clips play, and muting ChopBloom's channel is never needed. When PLAY is on and the DAW is playing with SYNC on, the beat locks to the DAW's beat grid.
+- Notes from the DAW's piano roll or your keyboard always play single slices, in tempo.
+
+## Keys
+
+The **Keyboard** tab has a **Key layout** choice:
+
+**Zones** (the default for new ChopBloom instances): each sample gets its own 6 keys, laid out for FL Studio's typing keyboard (Q = C5, Z = C4), so all 4 samples can be played at the same time without running out of keys.
+
+| Sample | Mac keys | Notes |
+|---|---|---|
+| 1 | Q 2 W 3 E R | C5 to F5 |
+| 2 | 5 T 6 Y 7 U | F#5 to B5 |
+| 3 | Z S X D C V | C4 to F4 |
+| 4 | G B H N J M | F#4 to B4 |
+
+ChopBloom puts slices spread evenly through each loop on its keys. To choose your own: click a key in the Keyboard tab, then click a slice dot on the orbs or a slice in the loop editor's waveform. **Reset keys** goes back to the automatic choice. Each key shows its Mac key and the slice it plays. Pointing at the slice number in the step panel shows which key (if any) plays that slice.
+
+![Keyboard tab in Zones](docs/ChopBloom_Keyboard.png)
+
+**Classic:** one run of keys from C5 (FL Studio naming, MIDI note 60), every key the next slice, across loops.
+
+Projects and Share files saved before Zones existed open in **Classic**, so notes you already drew keep playing the same slices. You can switch any project either way.
+
+Keys you play light up on the keyboard, on the slice dots and in the waveform while held. Key names follow FL Studio (middle C = C5).
+
+## Colors
+
+**Colors** in the bottom bar opens the colour editor: background, stage, the two accent colours and each sample's colour. Click a swatch to pick a colour (or type a hex value), choose a ready-made theme (Default, Midnight, Sunset, Mono), or **Reset**. Your colours are saved for every ChopBloom in `~/Library/Application Support/Hotwheelz Audio/ChopBloom/Theme.xml`.
+
+## Files ChopBloom uses
+
+| What | Where |
+|---|---|
+| Your presets | `~/Library/Application Support/Hotwheelz Audio/ChopBloom/Presets` |
+| Colours | `~/Library/Application Support/Hotwheelz Audio/ChopBloom/Theme.xml` |
+| Dragged / saved audio | `~/Music/ChopBloom Renders` |
+| Share files | `~/Music/ChopBloom Shared` |
 
 ## Building
 
@@ -31,7 +87,14 @@ cmake --build build --config Release
 ./build/ChopBloomTests_artefacts/Release/ChopBloomTests shots
 ```
 
-JUCE 8.0.4 is downloaded automatically (or pass `-DCHOPBLOOM_JUCE_PATH=/path/to/JUCE`). Source is in `source/src/`, the shared look in `source/shared/`, tests in `source/tests/` (`TestLoops.h` synthesizes test audio for the test runner only), the icon generator is `source/tools/make_chop_icon.py`, and `source/installer/macos/build_pkg.sh <artefacts> <version> <out>` builds the installer. GitHub Actions builds, tests, validates (auval, pluginval) and publishes a release on every push to `main`.
+JUCE 8.0.4 is downloaded automatically (or pass `-DCHOPBLOOM_JUCE_PATH=/path/to/JUCE`).
+
+- `source/src/`: the plugin (Engine, ChopProcessor, ChopEditor, Presets)
+- `source/shared/`: the look shared with BeatBloom
+- `source/tests/`: the test runner. `TestLoops.h` makes synthetic test audio. `ChopBloomTests shots` runs every test and saves screenshots to `shots/`. `ChopBloomTests analyze <kit.cbshare> [bpm] [rate]` plays a Share file the way a DAW would and prints how loud each step is.
+- `source/tools/make_chop_icon.py`: the icon generator
+- `source/installer/macos/build_pkg.sh <artefacts> <version> <out>`: builds the installer
+
+GitHub Actions builds, tests and validates (auval, pluginval at strictness 10) on every push, and publishes a release on every push to `main`. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ChopBloom used to live in [voxbloom](https://github.com/hotwheelz3000/voxbloom) next to BeatBloom.
-

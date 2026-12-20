@@ -23,7 +23,8 @@ namespace CbID
     static constexpr const char* pitch     = "pitch";
     static constexpr const char* guide     = "guide";
     static constexpr const char* keyTarget = "keyTarget";
-    static constexpr const char* sync      = "sync";
+    static constexpr const char* sync      = "sync";      // follow the DAW's tempo
+    static constexpr const char* keyLayout = "keyLayout"; // 0 Classic, 1 Zones
     static constexpr const char* crushBits = "crushBits";
     static constexpr const char* crushRate = "crushRate";
     static constexpr const char* crushTone = "crushTone";
@@ -120,6 +121,8 @@ public:
     juce::String currentPresetName { "Init" };
     juce::File saveShareFile (const juce::String& name, juce::String& problem);
     bool loadShareFile (const juce::File&);
+    juce::ValueTree captureState (bool includeLoops);            // includeLoops: with audio (projects, share files)
+    void restoreState (const juce::ValueTree&, bool includeLoops); // false: settings only (presets)
     static juce::File getShareFolder();
     void applyPatternLayout (const cb::FactoryPreset&);
 
@@ -138,7 +141,11 @@ public:
         if (note < 0 || note > 127) return false;
         return ((note < 64 ? heldLow.load() : heldHigh.load()) >> (note & 63)) & 1u;
     }
-    bool isSynced() const;    // following the host's tempo and transport
+    bool isSynced() const;    // in a DAW with SYNC on: tempo follows the DAW
+    bool isSliceHeld (int loop, int slice) const; // a held MIDI key is playing this slice
+    int keyLayout() const;
+    void setKeySlice (int slot, int key, int slice); // Zones layout: put a slice on a key (-1 = automatic)
+    void resetKeySlices (int slot);
     bool inHost() const { return wrapperType != wrapperType_Standalone; }
     int editorWidth = 1180, editorHeight = 720;
     int selectedSlot = 0;
@@ -191,8 +198,6 @@ private:
     juce::uint32 lastUndoPush = 0;
     float lastPitch = 0;
     cb::Params currentParams() const;
-    juce::ValueTree captureState (bool includeLoops);
-    void restoreState (const juce::ValueTree&, bool includeLoops);
 
     std::shared_ptr<const cb::LoopSet> loopSet;
     std::vector<std::shared_ptr<const cb::LoopSet>> graveyard;
