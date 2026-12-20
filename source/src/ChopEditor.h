@@ -118,12 +118,13 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void paintOverChildren (juce::Graphics&) override;
     static juce::String macKey (int note); // FL typing keyboard, Q = C5
     int litNote = -1;
     int assignNote = -1; // Zones: the key waiting for a slice
     std::function<void (int)> onAssignChanged;
 private:
-    int lowNote() const;
+    int noteOf (int index) const;
     int numKeys() const;
     juce::Rectangle<float> keyBounds (int i, bool& black) const;
     int keyAt (juce::Point<float>) const;

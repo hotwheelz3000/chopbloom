@@ -707,7 +707,12 @@ void SeqStrip::mouseDoubleClick (const juce::MouseEvent& e)
 }
 
 // ================================================================== keyboard
-int KeyboardView::lowNote() const { return proc.keyLayout() == cb::layoutZones ? 48 : cb::firstNote; }
+// Zones draws C5 first (samples 1 and 2), then C4 (samples 3 and 4); Classic runs up from C5
+int KeyboardView::noteOf (int i) const
+{
+    if (proc.keyLayout() == cb::layoutZones) return i < 12 ? 60 + i : 48 + (i - 12);
+    return cb::firstNote + i;
+}
 
 int KeyboardView::numKeys() const
 {
@@ -730,13 +735,12 @@ juce::String KeyboardView::macKey (int note)
 
 juce::Rectangle<float> KeyboardView::keyBounds (int i, bool& black) const
 {
-    const int lo = lowNote();
     int whites = 0;
-    for (int k = 0; k < numKeys(); ++k) if (! isBlack (lo + k)) ++whites;
+    for (int k = 0; k < numKeys(); ++k) if (! isBlack (noteOf (k))) ++whites;
     const float ww = getWidth() / (float) whites;
     int whiteIndex = 0;
-    for (int k = 0; k < i; ++k) if (! isBlack (lo + k)) ++whiteIndex;
-    black = isBlack (lo + i);
+    for (int k = 0; k < i; ++k) if (! isBlack (noteOf (k))) ++whiteIndex;
+    black = isBlack (noteOf (i));
     if (black) return { whiteIndex * ww - ww * 0.32f, 0.0f, ww * 0.64f, getHeight() * 0.6f };
     return { whiteIndex * ww, 0.0f, ww, (float) getHeight() };
 }
@@ -754,7 +758,7 @@ void KeyboardView::paint (juce::Graphics& g)
 {
     using namespace juce;
     const auto loops = proc.getLoops();
-    const int lo = lowNote(), layout = proc.keyLayout();
+    const int layout = proc.keyLayout();
     const bool zones = layout == cb::layoutZones;
     for (int pass = 0; pass < 2; ++pass)
         for (int i = 0; i < numKeys(); ++i)
@@ -762,7 +766,7 @@ void KeyboardView::paint (juce::Graphics& g)
             bool black = false;
             const auto r = keyBounds (i, black);
             if (black != (pass == 1)) continue;
-            const int note = lo + i;
+            const int note = noteOf (i);
             int l = -1, s = -1;
             const bool mapped = loops->mapNote (note, layout, l, s);
             const int zone = zones ? (note >= 60 ? (note - 60) / cb::zoneKeys : 2 + (note - 48) / cb::zoneKeys) : -1;
@@ -813,11 +817,21 @@ void KeyboardView::paint (juce::Graphics& g)
         }
 }
 
+void KeyboardView::paintOverChildren (juce::Graphics& g)
+{
+    if (proc.keyLayout() != cb::layoutZones) return;
+    // a gap line where C5-B5 ends and C4-B4 begins
+    bool black = false;
+    const auto r = keyBounds (12, black);
+    g.setColour (themeA().withAlpha (0.8f));
+    g.fillRect (r.getX() - 2.0f, 0.0f, 3.0f, (float) getHeight());
+}
+
 void KeyboardView::mouseMove (const juce::MouseEvent& e)
 {
     const int i = keyAt (e.position);
     if (i < 0) { setTooltip ({}); return; }
-    const int note = lowNote() + i;
+    const int note = noteOf (i);
     juce::String tip = noteName (note);
     if (proc.keyLayout() == cb::layoutZones)
         tip << " (" << macKey (note) << " on FL's typing keyboard). Click to hear it and choose it, then click a slice dot or a waveform slice to put that slice on this key.";
@@ -830,7 +844,7 @@ void KeyboardView::mouseDown (const juce::MouseEvent& e)
 {
     const int i = keyAt (e.position);
     if (i < 0) return;
-    const int note = lowNote() + i;
+    const int note = noteOf (i);
     int l = -1, s = -1;
     if (proc.getLoops()->mapNote (note, proc.keyLayout(), l, s)) proc.audition (l, s);
     litNote = note;

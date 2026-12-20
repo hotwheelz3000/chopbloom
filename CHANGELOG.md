@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Keyboard tab in Zones now reads left to right from C5: sample 1 (Q), sample 2 (5), then sample 3 (Z) and sample 4 (G). Only the drawing changed; keys play the same slices.
+
 ## 1.2.1
 
 - 11 new colour themes: Olive, Ocean, Forest, Neon, Vapor, Ember, Ice, Grape, Gold, Pastel and Lo-fi (15 in all).

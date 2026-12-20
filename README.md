@@ -56,7 +56,7 @@ The **Keyboard** tab has a **Key layout** choice:
 | 3 | Z S X D C V | C4 to F4 |
 | 4 | G B H N J M | F#4 to B4 |
 
-ChopBloom puts slices spread evenly through each loop on its keys. To choose your own: click a key in the Keyboard tab, then click a slice dot on the orbs or a slice in the loop editor's waveform. **Reset keys** goes back to the automatic choice. Each key shows its Mac key and the slice it plays. Pointing at the slice number in the step panel shows which key (if any) plays that slice.
+ChopBloom puts slices spread evenly through each loop on its keys. To choose your own: click a key in the Keyboard tab, then click a slice dot on the orbs or a slice in the loop editor's waveform. **Reset keys** goes back to the automatic choice. The Keyboard tab draws the zones in sample order, starting at C5 (Q). Each key shows its Mac key and the slice it plays. Pointing at the slice number in the step panel shows which key (if any) plays that slice.
 
 ![Keyboard tab in Zones](docs/ChopBloom_Keyboard.png)
 
