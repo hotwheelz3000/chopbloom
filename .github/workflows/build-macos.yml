@@ -1,0 +1,94 @@
+name: Build macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VERSION: 1.1.0
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (Universal - Apple Silicon + Intel)
+        run: >
+          cmake -S source -B build -G Xcode
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+          -DCHOPBLOOM_BUILD_TESTS=ON
+
+      - name: Build ChopBloom (AU, VST3, desktop app) and tests
+        run: cmake --build build --config Release --parallel 4 -- -quiet
+
+      - name: Unit tests + UI snapshots
+        run: |
+          mkdir -p shots
+          ./build/ChopBloomTests_artefacts/Release/ChopBloomTests shots
+
+      - name: Ad-hoc sign bundles
+        run: |
+          ART=build/ChopBloom_artefacts/Release
+          for b in "$ART/AU/ChopBloom.component" "$ART/VST3/ChopBloom.vst3" "$ART/Standalone/ChopBloom.app"; do
+            codesign --force --deep --sign - "$b"
+            lipo -info "$(find "$b/Contents/MacOS" -type f | head -1)"
+          done
+
+      - name: Validate AU (auval)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/ChopBloom_artefacts/Release/AU/ChopBloom.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 3
+          auval -a | grep -iE "Chpb"
+          auval -strict -v aumu Chpb Hwlz
+
+      - name: Validate VST3 + AU (pluginval)
+        run: |
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pv.zip
+          PV=pluginval.app/Contents/MacOS/pluginval
+          $PV --strictness-level 10 --validate-in-process --skip-gui-tests --validate build/ChopBloom_artefacts/Release/VST3/ChopBloom.vst3
+          $PV --strictness-level 10 --validate-in-process --skip-gui-tests --validate ~/Library/Audio/Plug-Ins/Components/ChopBloom.component
+
+      - name: Package (.pkg installer + zipped bundles)
+        run: |
+          ART=build/ChopBloom_artefacts/Release
+          source/installer/macos/build_pkg.sh "$ART" "$VERSION" dist
+          mkdir -p bundles
+          ditto "$ART/AU/ChopBloom.component" bundles/ChopBloom.component
+          ditto "$ART/VST3/ChopBloom.vst3" bundles/ChopBloom.vst3
+          ditto "$ART/Standalone/ChopBloom.app" bundles/ChopBloom.app
+          ditto -c -k --sequesterRsrc bundles "dist/ChopBloom-$VERSION-macOS-bundles.zip"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChopBloom-${{ env.VERSION }}-macOS
+          path: dist/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-snapshots
+          path: shots/*.png
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: ChopBloom ${{ env.VERSION }}
+          body: |
+            ChopBloom sample slicer instrument for macOS (AU + VST3 + desktop app). Universal: Apple Silicon + Intel, macOS 10.13+.
+            - **ChopBloom-${{ env.VERSION }}-macOS.pkg**: installer
+            - **ChopBloom-${{ env.VERSION }}-macOS-bundles.zip**: raw bundles for manual install
+            Unsigned build: right-click the .pkg > Open (or System Settings > Privacy & Security > Open Anyway).
+          files: dist/*
+          make_latest: true
