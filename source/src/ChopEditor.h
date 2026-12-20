@@ -14,7 +14,8 @@ struct Theme
     juce::Colour c[numColours] = { juce::Colour (0xff14112e), juce::Colour (0xff0b0a1f), juce::Colour (0xff3ee6ff), juce::Colour (0xffff4fc4),
                                    vbui::Pal::tone, vbui::Pal::dynamics, vbui::Pal::space, vbui::Pal::width };
     static const char* names[numColours];
-    static constexpr int numPresets = 4; // Default, Midnight, Sunset, Mono
+    static constexpr int numPresets = 15;
+    static const char* presetNames[numPresets];
     static Theme preset (int which);
     static Theme& current();
     static juce::File file();

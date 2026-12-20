@@ -68,7 +68,7 @@ Keys you play light up on the keyboard, on the slice dots and in the waveform wh
 
 ## Colors
 
-**Colors** in the bottom bar opens the colour editor: background, stage, the two accent colours and each sample's colour. Click a swatch to pick a colour (or type a hex value), choose a ready-made theme (Default, Midnight, Sunset, Mono), or **Reset**. Your colours are saved for every ChopBloom in `~/Library/Application Support/Hotwheelz Audio/ChopBloom/Theme.xml`.
+**Colors** in the bottom bar opens the colour editor: background, stage, the two accent colours and each sample's colour. Click a swatch to pick a colour (or type a hex value), choose one of 15 ready-made themes (Default, Midnight, Sunset, Mono, Olive, Ocean, Forest, Neon, Vapor, Ember, Ice, Grape, Gold, Pastel, Lo-fi), or **Reset**. Your colours are saved for every ChopBloom in `~/Library/Application Support/Hotwheelz Audio/ChopBloom/Theme.xml`.
 
 ## Files ChopBloom uses
 

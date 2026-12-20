@@ -9,29 +9,31 @@ namespace cbui
 const char* Theme::names[Theme::numColours] = { "Background", "Stage", "Accent 1", "Accent 2",
                                                 "Sample 1", "Sample 2", "Sample 3", "Sample 4" };
 
+const char* Theme::presetNames[Theme::numPresets] = { "Default", "Midnight", "Sunset", "Mono", "Olive", "Ocean", "Forest", "Neon", "Vapor", "Ember", "Ice", "Grape", "Gold", "Pastel", "Lo-fi" };
+
 Theme Theme::preset (int which)
 {
+    // background, stage, accent 1, accent 2, sample 1-4
+    static const juce::uint32 table[][numColours] = {
+        { 0xff0a1024, 0xff060a18, 0xff5aa8ff, 0xff8f7bff, 0xff6fd3ff, 0xff9d8cff, 0xff4ef0c0, 0xffc6d4ff }, // Midnight
+        { 0xff22101a, 0xff160a10, 0xffffb347, 0xffff5e78, 0xffffa04d, 0xffff6f91, 0xffffd166, 0xffc77dff }, // Sunset
+        { 0xff141414, 0xff0b0b0b, 0xffd8d8d8, 0xff8c8c8c, 0xffeeeeee, 0xffbdbdbd, 0xff9a9a9a, 0xff767676 }, // Mono
+        { 0xffA8A28E, 0xff0E1C0F, 0xffE8C26A, 0xffD9785A, 0xffE8A15A, 0xffC9D27A, 0xff8FC9A8, 0xffD98C8C },
+        { 0xff0A1A2A, 0xff06111C, 0xff3FD0C9, 0xff3F8CFF, 0xff4FD6E0, 0xff3FA7FF, 0xff7FE3C4, 0xff8FB8FF },
+        { 0xff12201A, 0xff0A140F, 0xffA8C66C, 0xffE0B85A, 0xff7FB069, 0xffC9B458, 0xff9DC5A0, 0xffD9A066 },
+        { 0xff0B0B10, 0xff050507, 0xff2EA8FF, 0xffFF2EC4, 0xff2EE6FF, 0xffFF3ED0, 0xffB6FF3B, 0xffFFE53B },
+        { 0xff241634, 0xff160C22, 0xffFF8AD8, 0xff7FF5D7, 0xffFF9BD6, 0xff9FF7E0, 0xffC8A8FF, 0xffFFD3A8 },
+        { 0xff1A1414, 0xff0E0A0A, 0xffFF5A3C, 0xffFFB03C, 0xffFF6A4A, 0xffFF9A3C, 0xffFFC85A, 0xffE05A6A },
+        { 0xff1C2530, 0xff111820, 0xff9FDBFF, 0xffE8F4FF, 0xffA8E0FF, 0xffD8EEFF, 0xff7FCFE0, 0xffB8C8FF },
+        { 0xff1E1024, 0xff12081A, 0xffB47CFF, 0xffFF7EB6, 0xffA57BFF, 0xffD9A8FF, 0xffFF8EC2, 0xff8E9CFF },
+        { 0xff121110, 0xff0A0908, 0xffE8C15A, 0xffC8955A, 0xffF0CF6E, 0xffE6D2A0, 0xffC9925A, 0xff9E8A6A },
+        { 0xff2A2E3A, 0xff1C1F28, 0xffFFC2A8, 0xffA8E6CF, 0xffFFB7A0, 0xffA8E6CF, 0xffFFC8E0, 0xffB8D0FF },
+        { 0xff2A211C, 0xff1A1410, 0xffD9C3A0, 0xff5FA8A0, 0xffD9B48A, 0xffE8DCC0, 0xff6FAFA8, 0xffC2665A }
+    };
     Theme t;
-    switch (which)
-    {
-        case 1: // Midnight
-            t.c[background] = juce::Colour (0xff0a1024); t.c[stage] = juce::Colour (0xff060a18);
-            t.c[accentA] = juce::Colour (0xff5aa8ff); t.c[accentB] = juce::Colour (0xff8f7bff);
-            t.c[sample1] = juce::Colour (0xff6fd3ff); t.c[sample2] = juce::Colour (0xff9d8cff);
-            t.c[sample3] = juce::Colour (0xff4ef0c0); t.c[sample4] = juce::Colour (0xffc6d4ff); break;
-        case 2: // Sunset
-            t.c[background] = juce::Colour (0xff22101a); t.c[stage] = juce::Colour (0xff160a10);
-            t.c[accentA] = juce::Colour (0xffffb347); t.c[accentB] = juce::Colour (0xffff5e78);
-            t.c[sample1] = juce::Colour (0xffffa04d); t.c[sample2] = juce::Colour (0xffff6f91);
-            t.c[sample3] = juce::Colour (0xffffd166); t.c[sample4] = juce::Colour (0xffc77dff); break;
-        case 3: // Mono
-            t.c[background] = juce::Colour (0xff141414); t.c[stage] = juce::Colour (0xff0b0b0b);
-            t.c[accentA] = juce::Colour (0xffd8d8d8); t.c[accentB] = juce::Colour (0xff8c8c8c);
-            t.c[sample1] = juce::Colour (0xffeeeeee); t.c[sample2] = juce::Colour (0xffbdbdbd);
-            t.c[sample3] = juce::Colour (0xff9a9a9a); t.c[sample4] = juce::Colour (0xff767676); break;
-        default: break; // Default (as declared)
-    }
-    return t;
+    if (which >= 1 && which < numPresets)
+        for (int i = 0; i < numColours; ++i) t.c[i] = juce::Colour (table[which - 1][i]);
+    return t; // 0 = Default (as declared)
 }
 
 juce::File Theme::file()
@@ -1891,7 +1893,7 @@ ColourPanel::ColourPanel()
         swatches[i].onClick = [this, i] { pick (i); };
         addAndMakeVisible (swatches[i]);
     }
-    presetBox.addItemList ({ "Default", "Midnight", "Sunset", "Mono" }, 1);
+    for (int i = 0; i < Theme::numPresets; ++i) presetBox.addItem (Theme::presetNames[i], i + 1);
     presetBox.setTextWhenNothingSelected ("Themes");
     presetBox.onChange = [this] { if (presetBox.getSelectedId() > 0) set (Theme::preset (presetBox.getSelectedId() - 1)); };
     addAndMakeVisible (presetBox);

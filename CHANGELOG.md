@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- 11 new colour themes: Olive, Ocean, Forest, Neon, Vapor, Ember, Ice, Grape, Gold, Pastel and Lo-fi (15 in all).
+
 ## 1.2.0
 
 - **Key layouts.** New **Zones** layout: each sample gets 6 keys laid out for FL Studio's typing keyboard (sample 1 from Q, sample 2 from 5, sample 3 from Z, sample 4 from G), so all 4 samples fit on the Mac keyboard at once. Choose which slice each key plays from the Keyboard tab; **Reset keys** goes back to automatic. **Classic** keeps the old layout (C5 up, every key the next slice). Projects saved before 1.2.0 open in Classic.
