@@ -929,6 +929,28 @@ int main (int argc, char** argv)
             ce->getContent().showColours (true); shot ("Colors"); ce->getContent().showColours (false);
             ce->getContent().showTab (2); shot ("Effects");
             ce->getContent().showTab (0); ce->getContent().openLoopEditor (1); shot ("LoopEditor");
+            ce->getContent().closeLoopEditor();
+            // every theme: screenshot it and check every kind of text is readable
+            const auto saved = cbui::Theme::current();
+            bool readable = true;
+            juce::String worst;
+            for (int i = 0; i < cbui::Theme::numPresets; ++i)
+            {
+                cbui::Theme::current() = cbui::Theme::preset (i);
+                const juce::Colour surfaces[] = { cbui::backgroundColour(), cbui::stageColour(), cbui::controlColour(),
+                                                  cbui::controlColour().darker (0.35f), cbui::Theme::current().c[cbui::Theme::accentA] };
+                for (auto sfc : surfaces)
+                {
+                    const float ink = cbui::contrastRatio (cbui::inkOn (sfc), sfc), dim = cbui::contrastRatio (cbui::dimOn (sfc), sfc);
+                    if (ink < 4.5f || dim < 4.5f) { readable = false; worst << cbui::Theme::presetNames[i] << " " << sfc.toDisplayString (false) << " "; }
+                }
+                ce->getContent().refreshColours();
+                ce->getContent().showTab (i % 3);
+                shot ("Theme_" + juce::String (cbui::Theme::presetNames[i]).removeCharacters ("-"));
+            }
+            CHECK (readable, "every theme's text has at least 4.5:1 contrast " + worst);
+            cbui::Theme::current() = saved;
+            ce->getContent().refreshColours();
         }
     }
 

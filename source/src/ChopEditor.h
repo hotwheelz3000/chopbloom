@@ -24,6 +24,13 @@ struct Theme
 };
 
 juce::Colour loopColour (int loop);
+// colours worked out from the theme, so every theme reads well
+float contrastRatio (juce::Colour a, juce::Colour b);   // WCAG contrast, 1..21
+juce::Colour inkOn (juce::Colour surface);              // main text on a surface (at least 4.5:1)
+juce::Colour dimOn (juce::Colour surface);              // quieter text that still has 4.5:1
+juce::Colour controlColour();                           // buttons, boxes and knob centres
+juce::Colour backgroundColour();
+juce::Colour stageColour();
 juce::Colour busColour (int bus);
 juce::Colour stepColour (float t); // cyan to pink across the sequence
 
@@ -31,7 +38,13 @@ class LookAndFeel : public vbui::LookAndFeel
 {
 public:
     LookAndFeel();
+    void applyTheme(); // menus, tooltips, boxes and text fields follow the theme
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float start, float end, juce::Slider&) override;
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
+    void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
+    void drawComboBox (juce::Graphics&, int w, int h, bool down, int, int, int, int, juce::ComboBox&) override;
+    void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
+                           juce::Slider::SliderStyle, juce::Slider&) override;
 };
 
 class Knob : public juce::Component
@@ -138,6 +151,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void setStepIndex (int i) { index = i; refresh(); }
+    void refreshColours();
     void refresh();
 private:
     void commit (const std::function<void (cb::Step&)>& change);
@@ -200,6 +214,7 @@ public:
     void openLoopEditor (int slot);
     void closeLoopEditor();
     bool loadShare (const juce::File&);
+    void refreshColours(); // labels, sliders and knob text follow the theme
     void showColours (bool show) { colourPanel.setVisible (show); if (show) colourPanel.toFront (false); }
 
 private:
@@ -214,6 +229,7 @@ private:
     void updateVisibility();
     void afterPatternChange();
     void applyTheme (const Theme& before);
+
     void assignSlice (int loop, int slice); // Zones: put a slice on the chosen key
 
     ChopBloomProcessor& proc;

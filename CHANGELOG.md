@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- **Cleaner look on every theme.** Buttons, dropdowns, value bars, menus, tooltips and panels now take their colours from the theme instead of fixed navy and purple.
+- **One highlight colour.** Anything switched on or selected (PLAY, SYNC, tabs, On, Lock, Reverse, ratchets, sends) and every knob uses Accent 1. Accent 2 is only used for the step colour fade. Sample colours stay on the orbs, slice dots, key zones and step waveforms.
+- **Readable text on any colours.** Every label picks light or dark text from the colour behind it and keeps at least 4.5:1 contrast, checked by the tests for all 15 themes.
+- Softer glows and borders. Bars that go both ways (step pitch) fill from zero.
+
 ## 1.2.2
 
 - Keyboard tab in Zones now reads left to right from C5: sample 1 (Q), sample 2 (5), then sample 3 (Z) and sample 4 (G). Only the drawing changed; keys play the same slices.
