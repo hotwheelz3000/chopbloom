@@ -754,7 +754,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
                         { v.release = 0; v.releaseLen = juce::jmax (8, (int) (sr * 0.004)); }
                     const double semis = (melody ? juce::jlimit (-24, 24, ev.note - prm.melodyNote) : 0) + (fx ? fx->pitch : 0);
                     const float gain = (0.3f + 0.7f * ev.vel) * (fx ? juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, fx->gainDb)) : 1.0f);
-                    startVoice (l, sl, pos, semis, false, 0, gain, 1 << 30, 0, false, ev.note, 0,
+                    startVoice (l, sl, pos, semis, fx && fx->reverse, 0, gain, 1 << 30, 0, false, ev.note, 0,
                                 loops->chopEnd (l, sl, prm.keyLayout, prm.chopLength), fx);
                 }
             }

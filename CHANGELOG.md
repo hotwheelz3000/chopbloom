@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+
+- **Simple view** (the new default), laid out like Serato Sample: orbs to pick a loop, an overview strip, a big zoomable waveform with coloured chops, 6 big pads per sample, and the selected pad's Volume, Pitch, Attack, Release, Filter and Reverse. Tools: Auto chop, 6 chops, Chop every, Chop length, Melody, Mono, zoom.
+- **Advanced** (button in the bottom bar) is the full ChopBloom as before. The project remembers which view you used.
+- **Preview** in the Drag Audio ▾ menu plays the exact dragged file once.
+- **Reverse** per key. Each key's chop now has its own shade of the sample's colour, matching its pad.
+
 ## 1.5.2
 
 - **Clearer loop editor in both key layouts:** every key's chop is an outlined block with a tab showing its key (Mac key in Zones, note name and key in Classic). Click a tab to hear the chop. The light/dark stripes are gone.

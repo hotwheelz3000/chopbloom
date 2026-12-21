@@ -892,6 +892,19 @@ int main (int argc, char** argv)
             CHECK (p.getLoops()->loops[0]->numSlices() == before + 1 && p.undo() && p.getLoops()->loops[0]->numSlices() == before,
                    "an added cut can be undone");
         }
+        {
+            juce::String problem;
+            CHECK (p.togglePreview (problem) && p.isPreviewing(), "preview starts");
+            juce::AudioBuffer<float> b (2, 4096); b.clear(); run (p, b, 512);
+            CHECK (b.getMagnitude (0, 4096) > 0.0001f, "preview plays the dragged file");
+            CHECK (! p.togglePreview (problem) && ! p.isPreviewing(), "preview stops");
+            cb::KeyFx r; r.reverse = true;
+            p.setKeyFx (0, 4, r);
+            ChopBloomProcessor q;
+            q.restoreState (p.captureState (true), true);
+            CHECK (q.getLoops()->loops[0]->keyFx[4].reverse && q.simpleView, "key reverse and the view are saved");
+            p.setKeyFx (0, 4, {});
+        }
         p.melodyNote = 60;
         const float m1 = keyRms (62), m2 = keyRms (66);
         CHECK (m1 > 0.001f && m2 > 0.001f, "melody mode plays on other keys");
@@ -1191,6 +1204,19 @@ int main (int argc, char** argv)
         p.waitForRenders (20000);
         setParam (p, CbID::play, 1);
         juce::AudioBuffer<float> b (2, 30000); run (p, b, 512);
+        {
+            // the Simple view, as new instances open
+            CHECK (ChopBloomProcessor().simpleView, "new instances open in the Simple view");
+            p.editorWidth = 1180;
+            std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+            if (auto* t = dynamic_cast<juce::Timer*> (ed.get())) t->stopTimer();
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            juce::PNGImageFormat png;
+            juce::FileOutputStream os (dir.getChildFile ("ChopBloom_Simple.png"));
+            os.setPosition (0); os.truncate();
+            png.writeImageToStream (img, os);
+        }
+        p.simpleView = false; // the rest of the snapshots show the Advanced view
         for (int w : { 1180, 1600, 820 })
         {
             p.editorWidth = w;

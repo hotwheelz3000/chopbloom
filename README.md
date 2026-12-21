@@ -4,7 +4,13 @@ A sample slicer instrument for macOS (AU, VST3 and a desktop app) by Hotwheelz A
 
 **Download:** the latest `.pkg` is on the [Releases](https://github.com/hotwheelz3000/chopbloom/releases/latest) page. It's unsigned: right-click the .pkg > Open (or System Settings > Privacy & Security > Open Anyway). ChopBloom is an instrument, so look for it under instruments (Hotwheelz Audio) in your DAW. If you update while your DAW is open, quit and reopen the DAW so it loads the new version.
 
-![ChopBloom](docs/ChopBloom_UI.png)
+![ChopBloom Simple view](docs/ChopBloom_Simple.png)
+
+## Simple and Advanced views
+
+ChopBloom opens in the **Simple** view, laid out like Serato Sample: your loops as orbs on the left (click one to chop it), an overview of the whole loop with a box for the part you're zoomed into, a big waveform with each chop in its own colour and its key on a tab, and **6 pads** (Q 2 W 3 E R for sample 1) in the same colours. Click a pad to hear it and edit it on the right: Volume, Pitch, Attack, Release, Filter and Reverse. The tools above the pads: **Auto chop** (cut at the hits), **6 chops**, **Chop every**, **Chop length**, **Melody**, **Mono** and zoom. **Advanced** (bottom bar) shows everything else: the sequence, keyboard and effects tabs, presets, Save and Share. Both views share the same settings, and the project remembers which one you used.
+
+![ChopBloom Advanced view](docs/ChopBloom_UI.png)
 
 ## Quick start (FL Studio)
 
@@ -31,7 +37,7 @@ A sample slicer instrument for macOS (AU, VST3 and a desktop app) by Hotwheelz A
 - **Effects tab:** Swing, Crush (bits, sample rate, tone, level) and Space (tempo-synced ping-pong delay into a reverb). Crush and Space each have an **extra effect** slot, and **Master** has one on everything: pick Filter, Distortion, Shaper, Dynamics, Glitch, Grains, Delay or Reverb and set its Amount.
 - **Feel:** Gate (how long each slice rings), Nudge, Chance, Tight (skips the quiet bit before each hit) and Random Pitch. **Scale** (above Rnd Pitch) keeps random pitch on notes of the song key; with no key it jumps in octaves, fourths and fifths as usual. Random choices are seeded, so a pattern plays the same way every time.
 - **Undo / Redo** for sequence changes (Cmd+Z, Cmd+Shift+Z). **Clear All** removes every loop and resets the sequence after asking.
-- **Drag Audio to DAW:** drop 1, 2, 4, 8 (the default) or 16 bars as a 24-bit WAV. The file is exactly that many bars, so it snaps to the grid and loops cleanly: effect tails and slices still ringing at the end wrap round to the start, the way a looping beat sounds. Turn on **Add tail at the end** in the ▾ menu for a one-off ending instead. The length is saved with your project and shown under the button. A copy is kept in `~/Music/ChopBloom Renders`; **Save WAV** in the ▾ menu shows it in Finder.
+- **Drag Audio to DAW:** drop 1, 2, 4, 8 (the default) or 16 bars as a 24-bit WAV. The file is exactly that many bars, so it snaps to the grid and loops cleanly: effect tails and slices still ringing at the end wrap round to the start, the way a looping beat sounds. Turn on **Add tail at the end** in the ▾ menu for a one-off ending instead. The length is saved with your project and shown under the button. **Preview** in the ▾ menu plays the exact file once before you drag it. A copy is kept in `~/Music/ChopBloom Renders`; **Save WAV** in the ▾ menu shows it in Finder.
 - **Presets:** 100 factory presets in 10 groups, plus your own (`.cbpreset`). Presets hold slicing, feel, effects and step settings only, and apply them to whatever loops are loaded; they never load audio.
 - **Share:** saves the whole kit, loops included, as one `.cbshare` file in `~/Music/ChopBloom Shared`. Open one from the preset menu (**Shared kits**) or drop it on the window.
 - **Projects:** your DAW project keeps your loops inside it (lossless FLAC), so moving or deleting the original files doesn't break it.

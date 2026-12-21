@@ -27,7 +27,8 @@ struct KeyFx
     float attack = 0;  // 0..1 -> 0..500 ms
     float release = 0; // 0..1 -> 10 ms..2 s after the key is let go
     float filter = 1;  // 1 = open, lower = darker (low-pass)
-    bool isNeutral() const { return gainDb == 0 && pitch == 0 && attack == 0 && release == 0 && filter >= 1; }
+    bool reverse = false;
+    bool isNeutral() const { return gainDb == 0 && pitch == 0 && attack == 0 && release == 0 && filter >= 1 && ! reverse; }
 };
 
 struct Loop

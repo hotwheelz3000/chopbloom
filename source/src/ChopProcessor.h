@@ -153,6 +153,10 @@ public:
 
     // ---------------- export
     juce::File renderToFile (int bars, juce::String& problem);
+    juce::AudioBuffer<float> renderBuffer (int bars, juce::String& problem); // exactly what gets dragged
+    bool togglePreview (juce::String& problem); // play the dragged file once (true = started)
+    bool isPreviewing() const { return std::atomic_load (&previewBuffer) != nullptr; }
+    bool simpleView = true;                      // the Serato-style view, saved with the project
     static juce::File getRenderFolder();
     int dragBars = 8;
     bool dragTail = false; // false: exact length, tails wrap to the start so the file loops cleanly
@@ -237,7 +241,10 @@ private:
     std::vector<std::shared_ptr<const cb::LoopSet>> graveyard;
     cb::Pattern pattern;
     juce::SpinLock patternLock;
-    std::atomic<int> customLength { 0 }; // copy of pattern.length, readable from any thread
+    std::atomic<int> customLength { 0 };
+    std::shared_ptr<const juce::AudioBuffer<float>> previewBuffer; // read with atomic_load
+    std::atomic<int> previewPos { 0 };
+    double lastRenderRate = 44100.0; // copy of pattern.length, readable from any thread
     int audioPatternVersion = -1;
     cb::Engine engine;
     juce::AbstractFifo auditionFifo { 32 };

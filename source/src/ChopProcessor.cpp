@@ -195,6 +195,19 @@ void ChopBloomProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     if (! t.playing) t.bpm = params.bpm;
     engine.setParams (params);
     engine.process (buffer, midi, t);
+    // Preview: the dragged file, played once on top
+    if (auto pv = std::atomic_load (&previewBuffer))
+    {
+        int pos = previewPos.load();
+        const int n = juce::jmin (buffer.getNumSamples(), pv->getNumSamples() - pos);
+        if (n > 0)
+        {
+            for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+                buffer.addFrom (ch, 0, *pv, juce::jmin (ch, 1), pos, n);
+            previewPos = pos + n;
+        }
+        if (previewPos.load() >= pv->getNumSamples()) std::atomic_store (&previewBuffer, std::shared_ptr<const juce::AudioBuffer<float>>());
+    }
     uiStep = engine.currentStep;
     uiLoop = engine.lastLoop;
     uiPos = engine.lastPos;
@@ -570,6 +583,17 @@ void ChopBloomProcessor::sixEvenChops (int slot)
     setMarkers (slot, starts);
     resetKeySlices (slot);
     --loopUndoGroup; // keys go back to automatic: with 6 slices that is one chop per key
+}
+
+bool ChopBloomProcessor::togglePreview (juce::String& problem)
+{
+    if (isPreviewing()) { std::atomic_store (&previewBuffer, std::shared_ptr<const juce::AudioBuffer<float>>()); return false; }
+    auto b = renderBuffer (dragBars, problem);
+    if (b.getNumSamples() == 0) return false;
+    // the render uses the plugin's own sample rate, so it plays back as is
+    previewPos = 0;
+    std::atomic_store (&previewBuffer, std::shared_ptr<const juce::AudioBuffer<float>> (std::make_shared<juce::AudioBuffer<float>> (std::move (b))));
+    return true;
 }
 
 void ChopBloomProcessor::chopEvery (int slot, double beats)
@@ -1133,6 +1157,7 @@ juce::ValueTree ChopBloomProcessor::captureState (bool includeLoops)
     s.setProperty ("dragBars", dragBars, nullptr);
     s.setProperty ("dragTail", dragTail, nullptr);
     s.setProperty ("melodyNote", melodyNote.load(), nullptr);
+    s.setProperty ("simpleView", simpleView, nullptr);
     s.appendChild (apvts.copyState(), nullptr);
 
     const auto p = getPattern();
@@ -1183,7 +1208,8 @@ juce::ValueTree ChopBloomProcessor::captureState (bool includeLoops)
         x.setProperty ("keySlices", keys.joinIntoString (","), nullptr);
         juce::StringArray fxs;
         for (const auto& f : l->keyFx)
-            fxs.add (juce::String (f.gainDb) + " " + juce::String (f.pitch) + " " + juce::String (f.attack) + " " + juce::String (f.release) + " " + juce::String (f.filter));
+            fxs.add (juce::String (f.gainDb) + " " + juce::String (f.pitch) + " " + juce::String (f.attack) + " " + juce::String (f.release) + " "
+                     + juce::String (f.filter) + " " + juce::String (f.reverse ? 1 : 0));
         x.setProperty ("keyFx", fxs.joinIntoString (","), nullptr);
         if (l->original)
         {
@@ -1234,6 +1260,7 @@ void ChopBloomProcessor::restoreState (const juce::ValueTree& s, bool includeLoo
     dragBars = juce::jlimit (1, 16, (int) s.getProperty ("dragBars", 8));
     dragTail = (bool) s.getProperty ("dragTail", false);
     if (includeLoops) melodyNote = juce::jlimit (-1, 127, (int) s.getProperty ("melodyNote", -1));
+    if (includeLoops) simpleView = (bool) s.getProperty ("simpleView", true);
 
     auto set = std::make_shared<cb::LoopSet>();
     if (! includeLoops) set = std::make_shared<cb::LoopSet> (*getLoops());
@@ -1293,6 +1320,7 @@ void ChopBloomProcessor::restoreState (const juce::ValueTree& s, bool includeLoo
                 f.attack = juce::jlimit (0.0f, 1.0f, t[2].getFloatValue());
                 f.release = juce::jlimit (0.0f, 1.0f, t[3].getFloatValue());
                 f.filter = juce::jlimit (0.0f, 1.0f, t[4].getFloatValue());
+                f.reverse = t.size() > 5 && t[5].getIntValue() != 0;
             }
         }
         set->loops[(size_t) slot] = l;
@@ -1359,7 +1387,7 @@ juce::File ChopBloomProcessor::getRenderFolder()
     return d;
 }
 
-juce::File ChopBloomProcessor::renderToFile (int bars, juce::String& problem)
+juce::AudioBuffer<float> ChopBloomProcessor::renderBuffer (int bars, juce::String& problem)
 {
     waitForRenders (10000);
     auto loops = getLoops();
@@ -1421,6 +1449,18 @@ juce::File ChopBloomProcessor::renderToFile (int bars, juce::String& problem)
         end = body; // the end flows straight into the start, so no edge fades
     }
 
+    out.setSize (2, end, true);
+    lastRenderRate = rate;
+    return out;
+}
+
+juce::File ChopBloomProcessor::renderToFile (int bars, juce::String& problem)
+{
+    auto out = renderBuffer (bars, problem);
+    if (out.getNumSamples() == 0) return {};
+    const int end = out.getNumSamples();
+    const double rate = lastRenderRate;
+    const double bpm = targetBpm();
     auto file = getRenderFolder().getChildFile ("ChopBloom " + juce::String (juce::roundToInt (bpm)) + "bpm "
                                                  + juce::String (bars) + (bars == 1 ? " bar " : " bars ")
                                                  + juce::Time::getCurrentTime().formatted ("%H%M%S") + ".wav")

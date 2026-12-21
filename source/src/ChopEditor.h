@@ -24,6 +24,7 @@ struct Theme
 };
 
 juce::Colour loopColour (int loop);
+juce::Colour keyColour (int loop, int key);
 // colours worked out from the theme, so every theme reads well
 float contrastRatio (juce::Colour a, juce::Colour b);   // WCAG contrast, 1..21
 juce::Colour inkOn (juce::Colour surface);              // main text on a surface (at least 4.5:1)
@@ -76,7 +77,11 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMagnify (const juce::MouseEvent&, float scale) override;
     void zoomBy (float factor, float atX); // >1 zooms in, around a point of the view
-    void zoomFit() { viewStart = 0; viewSpan = 1; repaint(); }
+    void zoomFit() { viewStart = 0; viewSpan = 1; repaint(); if (onViewChanged) onViewChanged(); }
+    void setViewCentre (double t) { viewStart = juce::jlimit (0.0, 1.0 - viewSpan, t - viewSpan * 0.5); repaint(); if (onViewChanged) onViewChanged(); }
+    double getViewStart() const { return viewStart; }
+    double getViewSpan() const { return viewSpan; }
+    std::function<void()> onViewChanged;
     bool isZoomed() const { return viewSpan < 0.999; }
     int highlightSlice = -1, highlightStep = 0;
     std::function<void (int)> onSliceClicked;
@@ -86,7 +91,7 @@ private:
     int sampleAt (float x, int length) const;
     int markerNear (float x) const;
     bool isKeyEdge (int marker) const; // Zones: a marker where a key's chop starts or ends
-    struct Chop { int slice, note, start, end; };
+    struct Chop { int slice, note, start, end, key; };
     std::vector<Chop> keyChops (const std::vector<int>& markers) const; // what each key plays
     ChopBloomProcessor& proc;
     std::vector<float> peaks;
@@ -113,7 +118,7 @@ public:
     std::function<void (int)> onOpen, onAdd, onMenu, onSelectSlot;
     std::function<bool (int, int)> onDot; // return true when the click was used (key assignment)
     juce::Point<float> orbCentre (int slot) const;
-    float orbRadius() const { return juce::jmin (getHeight() * 0.13f, 46.0f); }
+    float orbRadius() const { return getWidth() < 600 ? juce::jmin (getHeight() * 0.09f, 30.0f) : juce::jmin (getHeight() * 0.13f, 46.0f); }
     juce::Point<float> dotPos (int slot, int slice, int count) const;
 private:
     int orbAt (juce::Point<float>) const;
@@ -147,6 +152,37 @@ private:
     juce::Point<float> dragPos;
     bool hasClip = false;
     cb::Step clip;
+};
+
+// Simple view: the whole loop small, with its chops and a box for the part the big waveform shows
+class OverviewView : public juce::Component
+{
+public:
+    OverviewView (ChopBloomProcessor& p, WaveView& w) : proc (p), wave (w) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent& e) override { mouseDrag (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { wave.setViewCentre ((e.position.x - 4.0) / juce::jmax (1.0, getWidth() - 8.0)); repaint(); }
+private:
+    ChopBloomProcessor& proc;
+    WaveView& wave;
+    std::vector<float> peaks;
+    const void* peaksFor = nullptr;
+};
+
+// Simple view: one big pad per key of the selected sample, like Serato Sample's cue pads
+class PadsView : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit PadsView (ChopBloomProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override { pressed = -1; repaint(); }
+    int selected = 0;
+    std::function<void (int)> onPad; // key 0..5 of the selected sample
+private:
+    juce::Rectangle<float> padBounds (int k) const;
+    ChopBloomProcessor& proc;
+    int pressed = -1;
 };
 
 class KeyboardView : public juce::Component, public juce::SettableTooltipClient
@@ -322,6 +358,13 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAtt;
     juce::Label keyHint, keyFxLabel;
     juce::Slider keyVol, keyPitch, keyAtk, keyRel, keyFilt;
+    juce::TextButton keyRev { "Reverse" }, viewBtn { "Advanced" }, autoBtn { "Auto chop" }, useZonesBtn { "Use Zones keys" };
+    OverviewView overview { proc, wave };
+    PadsView pads { proc };
+    void setSimple (bool on);
+    void paintFooter (juce::Graphics&, juce::Colour bg);
+    void layoutSimple();
+    void selectPad (int k);
     void refreshKeyFx();
 public:
     void zoomWaveForTest() { wave.zoomBy (4.0f, wave.getWidth() * 0.3f); }
