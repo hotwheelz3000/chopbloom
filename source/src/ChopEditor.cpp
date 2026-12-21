@@ -376,13 +376,35 @@ std::shared_ptr<const cb::Loop> WaveView::current() const
 
 float WaveView::xOf (int sample, int length) const
 {
-    return 10.0f + (getWidth() - 20.0f) * (float) sample / (float) juce::jmax (1, length);
+    const double t = ((double) sample / juce::jmax (1, length) - viewStart) / viewSpan;
+    return 10.0f + (getWidth() - 20.0f) * (float) t;
 }
 
 int WaveView::sampleAt (float x, int length) const
 {
-    return juce::jlimit (0, length - 1, (int) ((x - 10.0f) / (getWidth() - 20.0f) * length));
+    const double t = viewStart + viewSpan * (x - 10.0f) / (getWidth() - 20.0f);
+    return juce::jlimit (0, length - 1, (int) (t * length));
 }
+
+void WaveView::zoomBy (float factor, float atX)
+{
+    const double anchor = viewStart + viewSpan * juce::jlimit (0.0, 1.0, (atX - 10.0) / (getWidth() - 20.0));
+    viewSpan = juce::jlimit (1.0 / 64.0, 1.0, viewSpan / factor);
+    viewStart = juce::jlimit (0.0, 1.0 - viewSpan, anchor - viewSpan * juce::jlimit (0.0, 1.0, (atX - 10.0) / (getWidth() - 20.0)));
+    repaint();
+}
+
+void WaveView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    // Cmd + scroll zooms around the mouse; scrolling moves along the loop while zoomed in
+    if (e.mods.isCommandDown()) { zoomBy (std::pow (2.0f, w.deltaY * 2.0f), e.position.x); return; }
+    if (! isZoomed()) return;
+    const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? -w.deltaX : -w.deltaY;
+    viewStart = juce::jlimit (0.0, 1.0 - viewSpan, viewStart + d * viewSpan * 0.5);
+    repaint();
+}
+
+void WaveView::mouseMagnify (const juce::MouseEvent& e, float scale) { zoomBy (scale, e.position.x); }
 
 int WaveView::markerNear (float x) const
 {
@@ -395,6 +417,27 @@ int WaveView::markerNear (float x) const
     for (int i = 1; i < (int) m.size(); ++i)
         if (std::abs (xOf (m[(size_t) i], l->length()) - x) < 6.0f) return i;
     return -1;
+}
+
+std::vector<WaveView::Chop> WaveView::keyChops (const std::vector<int>& markers) const
+{
+    std::vector<Chop> out;
+    auto l = current();
+    if (! l) return out;
+    const auto loops = proc.getLoops();
+    const int layout = proc.keyLayout();
+    const int chop = (int) proc.apvts.getRawParameterValue (CbID::chopLength)->load();
+    const int n = (int) markers.size(), len = l->length();
+    auto add = [&] (int s, int note) {
+        if (s < 0 || s >= n || note < 0 || note > 127) return;
+        const int e = loops->chopEnd (proc.selectedSlot, s, layout, chop);
+        out.push_back ({ s, note, markers[(size_t) s], e >= n ? len : markers[(size_t) e] });
+    };
+    if (layout == cb::layoutZones)
+        for (int k = 0; k < cb::zoneKeys; ++k) add (l->keySlice (k), cb::zoneStart[proc.selectedSlot] + k);
+    else
+        for (int s = 0; s < n; ++s) add (s, loops->noteFor (proc.selectedSlot, s, layout));
+    return out;
 }
 
 bool WaveView::isKeyEdge (int marker) const
@@ -434,43 +477,25 @@ void WaveView::paint (juce::Graphics& g)
     const auto& markers = dragIndex >= 0 ? dragMarkers : l->slices;
     const int len = l->length();
     const float mid = r.getCentreY() + 8.0f, amp = r.getHeight() * 0.38f;
+    if (peaksFor != nullptr && peaksFor != l->original.get()) zoomFit(); // a different loop starts zoomed out
+    juce::Graphics::ScopedSaveState clipState (g);
+    g.reduceClipRegion (getLocalBounds().reduced (6, 0));
 
-    // slice regions
-    for (int i = 0; i < (int) markers.size(); ++i)
-    {
-        const float x0 = xOf (markers[(size_t) i], len);
-        const float x1 = xOf (i + 1 < (int) markers.size() ? markers[(size_t) (i + 1)] : len, len);
-        const bool zonesView = proc.keyLayout() == cb::layoutZones;
-        g.setColour (colour.withAlpha (zonesView ? (i % 2 ? 0.02f : 0.05f) : (i % 2 ? 0.05f : 0.11f)));
-        g.fillRect (x0, r.getY() + 22.0f, x1 - x0, r.getHeight() - 30.0f);
-        if (proc.isSliceHeld (proc.selectedSlot, i))
-        {
-            g.setColour (colour.withAlpha (0.45f));
-            g.fillRect (x0, r.getY() + 22.0f, x1 - x0, r.getHeight() - 30.0f);
-        }
-        if (i == highlightSlice)
-        {
-            g.setColour (Colours::white.withAlpha (0.08f));
-            g.fillRect (x0, r.getY() + 22.0f, x1 - x0, r.getHeight() - 30.0f);
-            glowRect (g, { x0 + 1, r.getY() + 23.0f, x1 - x0 - 2, r.getHeight() - 32.0f }, Colours::white, 4.0f, 0.6f);
-        }
-        if (x1 - x0 > 14.0f && proc.keyLayout() != cb::layoutZones)
-        {
-            g.setColour (dimOn (waveBg));
-            g.setFont (font (10.5f));
-            g.drawText (String (i + 1), Rectangle<float> (x0 + 3, r.getY() + 5.0f, x1 - x0 - 4, 14.0f), Justification::centredLeft);
-        }
-    }
+    // one plain background; the key blocks drawn after the waveform show the chops
+    g.setColour (colour.withAlpha (0.04f));
+    g.fillRect (xOf (0, len), r.getY() + 22.0f, xOf (len, len) - xOf (0, len), r.getHeight() - 30.0f);
 
     // waveform (min/max per pixel column, cached)
     const int w = getWidth() - 20;
-    if (peaksFor != l->original.get() || peaksWidth != w)
+    if (peaksFor != l->original.get() || peaksWidth != w || peaksStart != viewStart || peaksSpan != viewSpan)
     {
         peaks.assign ((size_t) w * 2, 0.0f);
         const auto& a = *l->original;
+        const double v0 = viewStart * len, vLen = viewSpan * len;
         for (int px = 0; px < w; ++px)
         {
-            const int s0 = (int) ((juce::int64) len * px / w), s1 = juce::jmax (s0 + 1, (int) ((juce::int64) len * (px + 1) / w));
+            const int s0 = juce::jlimit (0, len - 1, (int) (v0 + vLen * px / w));
+            const int s1 = juce::jlimit (s0 + 1, len, (int) (v0 + vLen * (px + 1) / w));
             float lo = 0, hi = 0;
             for (int s = s0; s < s1; s += juce::jmax (1, (s1 - s0) / 64))
             {
@@ -481,6 +506,7 @@ void WaveView::paint (juce::Graphics& g)
         }
         peaksFor = l->original.get();
         peaksWidth = w;
+        peaksStart = viewStart; peaksSpan = viewSpan;
     }
     Path wave;
     for (int px = 0; px < w; ++px) wave.addRectangle (10.0f + px, mid - peaks[(size_t) px * 2 + 1] * amp, 1.0f,
@@ -490,34 +516,51 @@ void WaveView::paint (juce::Graphics& g)
     g.setGradientFill (ColourGradient (colour.brighter (0.6f), 0, mid - amp, colour.darker (0.1f), 0, mid + amp, false));
     g.fillPath (wave);
 
-    // Zones: each key's chop as a block with its Mac key on top, so you can see where it starts and ends
+    // each key's chop as an outlined block with the key on a tab, so you can see what every key plays
     const bool zonesView = proc.keyLayout() == cb::layoutZones;
-    if (zonesView)
     {
-        const auto loops = proc.getLoops();
-        const int chop = (int) proc.apvts.getRawParameterValue (CbID::chopLength)->load();
-        const int n = (int) markers.size();
-        for (int k = 0; k < cb::zoneKeys; ++k)
+        const auto chops = keyChops (markers);
+        int idx = 0;
+        for (const auto& ch : chops)
         {
-            const int s = l->keySlice (k);
-            if (s < 0 || s >= n) continue;
-            const int e = loops->chopEnd (proc.selectedSlot, s, cb::layoutZones, chop);
-            const float x0 = xOf (markers[(size_t) s], len), x1 = xOf (e >= n ? len : markers[(size_t) e], len);
-            const int note = cb::zoneStart[proc.selectedSlot] + k;
-            const bool held = proc.isNoteHeld (note);
-            const float top = r.getY() + 22.0f + (float) (k % 2) * 3.0f; // overlapping chops stay readable
+            const float x0 = xOf (ch.start, len), x1 = xOf (ch.end, len);
+            const bool held = proc.isNoteHeld (ch.note);
+            const float top = r.getY() + 22.0f + (float) (idx % 2) * 3.0f; // overlapping chops stay readable
             auto block = Rectangle<float> (x0 + 1.0f, top, juce::jmax (2.0f, x1 - x0 - 2.0f), r.getBottom() - top - 8.0f);
-            g.setColour (colour.withAlpha (held ? 0.42f : 0.16f));
+            g.setColour (colour.withAlpha (held ? 0.42f : 0.13f));
             g.fillRoundedRectangle (block, 4.0f);
-            g.setColour (colour.withAlpha (held ? 1.0f : 0.7f));
-            g.drawRoundedRectangle (block, 4.0f, held ? 2.0f : 1.2f);
-            // key tab
-            auto tab = Rectangle<float> (x0 + 2.0f, r.getY() + 3.0f + (float) (k % 2) * 0.0f, juce::jmin (48.0f, juce::jmax (22.0f, x1 - x0 - 4.0f)), 17.0f);
-            g.setColour (held ? Colours::white : colour);
-            g.fillRoundedRectangle (tab, 4.0f);
-            g.setColour (inkOn (held ? Colours::white : colour));
-            g.setFont (font (11.0f));
-            g.drawText (KeyboardView::macKey (note), tab, Justification::centred);
+            g.setColour (colour.withAlpha (held ? 1.0f : 0.65f));
+            g.drawRoundedRectangle (block, 4.0f, held ? 2.0f : 1.0f);
+            const float tx = juce::jmax (x0 + 2.0f, 12.0f); // stays on screen when the chop starts off the left edge
+            const float tabW = juce::jmin (zonesView ? 48.0f : 64.0f, x1 - tx - 2.0f);
+            if (tabW >= 16.0f)
+            {
+                auto tab = Rectangle<float> (tx, r.getY() + 3.0f, tabW, 17.0f);
+                g.setColour (held ? Colours::white : colour);
+                g.fillRoundedRectangle (tab, 4.0f);
+                g.setColour (inkOn (held ? Colours::white : colour));
+                g.setFont (font (tabW < 30.0f ? 9.0f : 11.0f));
+                const auto mk = KeyboardView::macKey (ch.note);
+                String label = zonesView ? mk : noteName (ch.note);
+                if (! zonesView && mk.isNotEmpty() && tabW > 44.0f) label << " " << mk;
+                g.drawFittedText (label, tab.toNearestInt(), Justification::centred, 1, 0.7f);
+            }
+            ++idx;
+        }
+        // the selected step's slice: a white outline with a STEP label
+        if (highlightSlice >= 0 && highlightSlice < (int) markers.size())
+        {
+            const float x0 = xOf (markers[(size_t) highlightSlice], len);
+            const float x1 = xOf (highlightSlice + 1 < (int) markers.size() ? markers[(size_t) highlightSlice + 1] : len, len);
+            const auto hr = Rectangle<float> (x0 + 1, r.getY() + 23.0f, x1 - x0 - 2, r.getHeight() - 32.0f);
+            g.setColour (Colours::white.withAlpha (0.85f));
+            g.drawRoundedRectangle (hr, 4.0f, 1.5f);
+            const auto lab = Rectangle<float> (x0 + 4, r.getBottom() - 26.0f, juce::jmin (52.0f, juce::jmax (30.0f, x1 - x0 - 8)), 15.0f);
+            g.setColour (Colours::white);
+            g.fillRoundedRectangle (lab, 3.0f);
+            g.setColour (Colours::black);
+            g.setFont (font (9.5f));
+            g.drawFittedText ("STEP " + String (highlightStep + 1), lab.toNearestInt(), Justification::centred, 1, 0.7f);
         }
     }
 
@@ -547,7 +590,7 @@ void WaveView::paint (juce::Graphics& g)
         const float pos = proc.uiPos.load();
         if (pos >= 0 && pos <= 1)
         {
-            const float x = 10.0f + (getWidth() - 20.0f) * pos;
+            const float x = 10.0f + (getWidth() - 20.0f) * (float) ((pos - viewStart) / viewSpan);
             g.setColour (Colours::white.withAlpha (0.15f));
             g.fillRect (x - 4, r.getY() + 20.0f, 8.0f, r.getHeight() - 26.0f);
             g.setColour (Colours::white);
@@ -562,12 +605,9 @@ void WaveView::mouseMove (const juce::MouseEvent& e)
     const int m = markerNear (e.position.x);
     if (m != hoverMarker) { hoverMarker = m; repaint(); }
     setMouseCursor (m >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
-    if (proc.keyLayout() == cb::layoutZones)
-        setTooltip ("Coloured blocks are your keys' chops (the letter is the Mac key). Drag a block's edge to move where it starts or ends. "
-                    "Click a key letter to hear that chop. Faint lines are slices only the sequence uses.");
-    else
-        setTooltip ("Click a slice to hear it (and put it on the selected step with Shift). Drag a marker to move it. "
-                    "Double-click to add a marker. Right-click a marker to remove it.");
+    setTooltip ("Each outlined block is one key's chop; its tab shows the key. Click a tab to hear the chop. "
+                "Drag an edge to move where a chop starts or ends. Double-click to add a cut, right-click a cut to remove it. "
+                "The white box marked STEP is the slice the selected step plays (Shift-click a slice to put it on that step).");
 }
 
 void WaveView::mouseDown (const juce::MouseEvent& e)
@@ -587,19 +627,19 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
         return;
     }
     if (m > 0) { dragIndex = m; dragMarkers = l->slices; return; }
-    if (proc.keyLayout() == cb::layoutZones && e.position.y < 22.0f)
+    if (e.position.y < 22.0f)
     {
         // the key tabs along the top: hear that key's whole chop
-        const auto loops = proc.getLoops();
-        const int chop = (int) proc.apvts.getRawParameterValue (CbID::chopLength)->load();
-        for (int k = cb::zoneKeys - 1; k >= 0; --k)
+        const auto chops = keyChops (l->slices);
+        for (auto it = chops.rbegin(); it != chops.rend(); ++it)
         {
-            const int s = l->keySlice (k);
-            if (s < 0) continue;
-            const float x0 = xOf (l->slices[(size_t) s], l->length());
-            if (e.position.x >= x0 && e.position.x <= x0 + 50.0f)
+            const float x0 = juce::jmax (xOf (it->start, l->length()) + 2.0f, 12.0f), x1 = xOf (it->end, l->length());
+            if (e.position.x >= x0 && e.position.x <= juce::jmin (x1, x0 + 66.0f))
             {
-                proc.audition (proc.selectedSlot, s, loops->chopEnd (proc.selectedSlot, s, cb::layoutZones, chop));
+                int endSlice = it->slice + 1;
+                for (int i = 0; i < l->numSlices(); ++i) if (l->slices[(size_t) i] == it->end) endSlice = i;
+                if (it->end >= l->length()) endSlice = l->numSlices();
+                proc.audition (proc.selectedSlot, it->slice, endSlice);
                 return;
             }
         }
@@ -1615,6 +1655,13 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
 
     styleButton (backBtn, themeA());
     backBtn.onClick = [this] { closeLoopEditor(); };
+    for (auto* b : { &zoomInBtn, &zoomOutBtn, &fitBtn }) { styleButton (*b, themeA()); addChildComponent (*b); }
+    zoomInBtn.setTooltip ("Zoom in (or pinch, or Cmd + scroll on the waveform).");
+    zoomOutBtn.setTooltip ("Zoom out.");
+    fitBtn.setTooltip ("Show the whole loop. Scroll moves along the loop while zoomed in.");
+    zoomInBtn.onClick = [this] { wave.zoomBy (2.0f, wave.getWidth() * 0.5f); };
+    zoomOutBtn.onClick = [this] { wave.zoomBy (0.5f, wave.getWidth() * 0.5f); };
+    fitBtn.onClick = [this] { wave.zoomFit(); };
     styleButton (loopMenuBtn, themeA());
     loopMenuBtn.onClick = [this] { openSlotMenu (proc.selectedSlot, &loopMenuBtn); };
     loopTitle.setFont (font (15.0f));
@@ -2033,8 +2080,11 @@ void EditorContent::afterPatternChange()
     if (custom > 0) lengthBox.setText (juce::String (custom) + (custom == 1 ? " step" : " steps"), juce::dontSendNotification);
     else lengthBox.setSelectedId ((int) proc.apvts.getRawParameterValue (CbID::length)->load() + 1, juce::dontSendNotification);
     panel.refresh();
+    refreshKeyFx();
     strip.repaint();
     stage.repaint();
+    wave.repaint();
+    keys.repaint();
 }
 
 void EditorContent::showMessage (const juce::String& m)
@@ -2083,7 +2133,8 @@ void EditorContent::updateVisibility()
     for (juce::Component* c : { (juce::Component*) &backBtn, (juce::Component*) &loopMenuBtn, (juce::Component*) &loopTitle,
                                 (juce::Component*) &wave, (juce::Component*) &keyBtn, (juce::Component*) &modeBox,
                                 (juce::Component*) &gridBox, (juce::Component*) &sens, (juce::Component*) &count,
-                                (juce::Component*) &drumBtn, (juce::Component*) &sixBtn, (juce::Component*) &everyBtn })
+                                (juce::Component*) &drumBtn, (juce::Component*) &sixBtn, (juce::Component*) &everyBtn,
+                                (juce::Component*) &zoomInBtn, (juce::Component*) &zoomOutBtn, (juce::Component*) &fitBtn })
         c->setVisible (loopEditor);
 }
 
@@ -2091,6 +2142,7 @@ void EditorContent::openLoopEditor (int slot)
 {
     if (! proc.getLoops()->loops[(size_t) juce::jlimit (0, 3, slot)]) return;
     loopEditor = true;
+    wave.zoomFit();
     selectSlot (slot);
     refreshEditorHeader();
     updateVisibility();
@@ -2236,6 +2288,7 @@ void EditorContent::selectStep (int i)
     const auto st = proc.getPattern().steps[(size_t) i];
     if (proc.getLoops()->loops[(size_t) st.loop] && st.loop != proc.selectedSlot && ! loopEditor) proc.selectedSlot = st.loop;
     wave.highlightSlice = st.loop == proc.selectedSlot ? st.slice : -1;
+    wave.highlightStep = i;
     strip.repaint();
     wave.repaint();
     stage.repaint();
@@ -2445,6 +2498,7 @@ void EditorContent::tick()
         if (loopEditor) refreshEditorHeader();
         const auto st = proc.getPattern().steps[(size_t) strip.selected];
         wave.highlightSlice = st.loop == proc.selectedSlot ? st.slice : -1;
+        wave.highlightStep = strip.selected;
         wave.repaint(); stage.repaint(); strip.repaint(); keys.repaint();
     }
     const auto lo = proc.heldLow.load(), hi = proc.heldHigh.load();
@@ -2592,7 +2646,10 @@ void EditorContent::resized()
     tight.setBounds (kx + 3 * kw, 310, kw, 86); randPitch.setBounds (kx + 4 * kw, 310, kw, 86);
     scaleBtn.setBounds (kx + 4 * kw + 10, 290, kw - 20, 18);
     backBtn.setBounds (36, 84, 80, 26);
-    loopTitle.setBounds (126, 84, 900, 26);
+    loopTitle.setBounds (126, 84, 760, 26);
+    zoomOutBtn.setBounds (894, 84, 30, 26);
+    zoomInBtn.setBounds (928, 84, 30, 26);
+    fitBtn.setBounds (962, 84, 64, 26);
     loopMenuBtn.setBounds (1034, 84, 110, 26);
     wave.setBounds (36, 118, 1108, 236);
     modeBox.setBounds (96, 362, 108, 26);

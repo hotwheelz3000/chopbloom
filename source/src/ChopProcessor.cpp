@@ -324,6 +324,7 @@ void ChopBloomProcessor::changeLoop (int slot, const std::function<void (cb::Loo
 
 void ChopBloomProcessor::resliceLoop (int slot)
 {
+    pushLoopUndo();
     changeLoop (slot, [this] (cb::Loop& l) { l.edited = false; sliceLoop (l); });
 }
 
@@ -374,12 +375,14 @@ int ChopBloomProcessor::keyLayout() const { return (int) apvts.getRawParameterVa
 
 void ChopBloomProcessor::setKeySlice (int slot, int key, int slice)
 {
+    pushLoopUndo();
     if (key < 0 || key >= cb::zoneKeys) return;
     changeLoop (slot, [key, slice] (cb::Loop& l) { l.keySlices[(size_t) key] = slice; });
 }
 
 void ChopBloomProcessor::resetKeySlices (int slot)
 {
+    pushLoopUndo();
     changeLoop (slot, [] (cb::Loop& l) { l.keySlices.fill (-1); });
 }
 
@@ -538,6 +541,7 @@ void ChopBloomProcessor::timerCallback()
 
 void ChopBloomProcessor::setMarkers (int slot, std::vector<int> starts)
 {
+    pushLoopUndo();
     auto set = std::make_shared<cb::LoopSet> (*getLoops());
     auto& l = set->loops[(size_t) juce::jlimit (0, cb::maxLoops - 1, slot)];
     if (! l) return;
@@ -561,8 +565,11 @@ void ChopBloomProcessor::sixEvenChops (int slot)
     std::vector<int> starts;
     for (int i = 0; i < cb::zoneKeys; ++i)
         starts.push_back (i == 0 ? 0 : cb::analysis::snapToZero (*l->original, (int) ((juce::int64) l->length() * i / cb::zoneKeys), 150));
+    pushLoopUndo();
+    ++loopUndoGroup;
     setMarkers (slot, starts);
-    resetKeySlices (slot); // keys go back to automatic: with 6 slices that is one chop per key
+    resetKeySlices (slot);
+    --loopUndoGroup; // keys go back to automatic: with 6 slices that is one chop per key
 }
 
 void ChopBloomProcessor::chopEvery (int slot, double beats)
@@ -573,18 +580,23 @@ void ChopBloomProcessor::chopEvery (int slot, double beats)
     std::vector<int> starts;
     for (int i = 0; i < count; ++i)
         starts.push_back (i == 0 ? 0 : cb::analysis::snapToZero (*l->original, (int) ((juce::int64) l->length() * i / count), 150));
+    pushLoopUndo();
+    ++loopUndoGroup;
     setMarkers (slot, starts);
     resetKeySlices (slot);
+    --loopUndoGroup;
 }
 
 void ChopBloomProcessor::setKeyFx (int slot, int key, const cb::KeyFx& fx)
 {
     if (key < 0 || key >= cb::zoneKeys) return;
+    pushLoopUndo ("fx" + juce::String (slot) + "." + juce::String (key));
     changeLoop (slot, [key, fx] (cb::Loop& l) { l.keyFx[(size_t) key] = fx; });
 }
 
 void ChopBloomProcessor::splitSlice (int slot, int slice)
 {
+    pushLoopUndo();
     auto loops = getLoops();
     const auto& l = loops->loops[(size_t) juce::jlimit (0, cb::maxLoops - 1, slot)];
     if (! l || l->numSlices() >= cb::maxSlices) return;
@@ -648,7 +660,7 @@ void ChopBloomProcessor::setPatternInternal (const cb::Pattern& p, bool recordUn
         const auto now = juce::Time::getMillisecondCounter();
         if (undoStack.empty() || now - lastUndoPush > 350)
         {
-            undoStack.push_back (getPattern());
+            undoStack.push_back ({ getPattern(), nullptr });
             if (undoStack.size() > 100) undoStack.erase (undoStack.begin());
         }
         lastUndoPush = now;
@@ -856,12 +868,39 @@ void ChopBloomProcessor::clearAll()
     setPattern (p);
 }
 
+void ChopBloomProcessor::pushLoopUndo (const juce::String& tag)
+{
+    if (loopUndoGroup > 0) return; // part of an action that already saved an undo step
+    // a slider drag on one key's setting becomes one undo step
+    const auto now = juce::Time::getMillisecondCounter();
+    const bool merge = tag.isNotEmpty() && tag == lastLoopTag && ! undoStack.empty() && undoStack.back().loops != nullptr
+                       && now - lastLoopPush <= 350;
+    lastLoopTag = tag;
+    if (! merge)
+    {
+        undoStack.push_back ({ {}, getLoops() });
+        if (undoStack.size() > 100) undoStack.erase (undoStack.begin());
+    }
+    lastLoopPush = now;
+    redoStack.clear();
+}
+
 bool ChopBloomProcessor::undo()
 {
     if (undoStack.empty()) return false;
-    redoStack.push_back (getPattern());
-    setPatternInternal (undoStack.back(), false);
+    auto e = undoStack.back();
     undoStack.pop_back();
+    if (e.loops)
+    {
+        redoStack.push_back ({ {}, getLoops() });
+        publish (std::make_shared<cb::LoopSet> (*e.loops));
+        lastLoopPush = 0;
+    }
+    else
+    {
+        redoStack.push_back ({ getPattern(), nullptr });
+        setPatternInternal (e.pattern, false);
+    }
     currentRhythm = -1;
     return true;
 }
@@ -869,9 +908,19 @@ bool ChopBloomProcessor::undo()
 bool ChopBloomProcessor::redo()
 {
     if (redoStack.empty()) return false;
-    undoStack.push_back (getPattern());
-    setPatternInternal (redoStack.back(), false);
+    auto e = redoStack.back();
     redoStack.pop_back();
+    if (e.loops)
+    {
+        undoStack.push_back ({ {}, getLoops() });
+        publish (std::make_shared<cb::LoopSet> (*e.loops));
+        lastLoopPush = 0;
+    }
+    else
+    {
+        undoStack.push_back ({ getPattern(), nullptr });
+        setPatternInternal (e.pattern, false);
+    }
     currentRhythm = -1;
     return true;
 }

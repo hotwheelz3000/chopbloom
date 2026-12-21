@@ -73,7 +73,12 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
-    int highlightSlice = -1;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float scale) override;
+    void zoomBy (float factor, float atX); // >1 zooms in, around a point of the view
+    void zoomFit() { viewStart = 0; viewSpan = 1; repaint(); }
+    bool isZoomed() const { return viewSpan < 0.999; }
+    int highlightSlice = -1, highlightStep = 0;
     std::function<void (int)> onSliceClicked;
 private:
     std::shared_ptr<const cb::Loop> current() const;
@@ -81,10 +86,14 @@ private:
     int sampleAt (float x, int length) const;
     int markerNear (float x) const;
     bool isKeyEdge (int marker) const; // Zones: a marker where a key's chop starts or ends
+    struct Chop { int slice, note, start, end; };
+    std::vector<Chop> keyChops (const std::vector<int>& markers) const; // what each key plays
     ChopBloomProcessor& proc;
     std::vector<float> peaks;
     const void* peaksFor = nullptr;
     int peaksWidth = 0;
+    double viewStart = 0, viewSpan = 1; // the part of the loop on screen, 0..1
+    double peaksStart = -1, peaksSpan = -1;
     std::vector<int> dragMarkers;
     int dragIndex = -1, hoverMarker = -1;
     bool dragged = false;
@@ -278,7 +287,7 @@ private:
     // stage
     Constellation stage;
     Knob gate, nudge, chance, tight, randPitch;
-    juce::TextButton backBtn { "< Back" }, loopMenuBtn { "Loop options" };
+    juce::TextButton backBtn { "< Back" }, loopMenuBtn { "Loop options" }, zoomInBtn { "+" }, zoomOutBtn { "-" }, fitBtn { "Fit" };
     juce::Label loopTitle;
     WaveView wave;
     juce::ComboBox modeBox, gridBox;
@@ -314,6 +323,9 @@ private:
     juce::Label keyHint, keyFxLabel;
     juce::Slider keyVol, keyPitch, keyAtk, keyRel, keyFilt;
     void refreshKeyFx();
+public:
+    void zoomWaveForTest() { wave.zoomBy (4.0f, wave.getWidth() * 0.3f); }
+private:
     void commitKeyFx();
     bool keyFxSelected (int& slot, int& key) const;
 

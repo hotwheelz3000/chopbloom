@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.2
+
+- **Clearer loop editor in both key layouts:** every key's chop is an outlined block with a tab showing its key (Mac key in Zones, note name and key in Classic). Click a tab to hear the chop. The light/dark stripes are gone.
+- The slice the selected step plays is outlined in white and labelled **STEP n**.
+- **Zoom:** pinch or Cmd + scroll on the waveform, the + and - buttons, or Fit. Scroll moves along the loop while zoomed in.
+- **Undo for chop edits:** moving, adding or removing cuts, Split, 6 chops, Chop every, key slice choices, Reset keys and per-key settings all go through Undo / Redo (Cmd+Z, Cmd+Shift+Z).
+
 ## 1.5.1
 
 - **Key chops you can see:** in Zones the loop editor draws each key's chop as a coloured block with its Mac key on top. Drag an edge to move it, click the letter to hear it. Other slices are drawn faint.

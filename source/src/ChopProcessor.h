@@ -220,7 +220,13 @@ private:
     void clampPattern (cb::Pattern&, const cb::LoopSet&) const;
     void setPatternInternal (const cb::Pattern&, bool recordUndo);
     void randomizeInto (cb::Pattern&, juce::Random&, int what) const;
-    std::vector<cb::Pattern> undoStack, redoStack;
+    // one undo list for sequence edits and chop edits: an entry with loops holds the chops as they were
+    struct UndoEntry { cb::Pattern pattern; std::shared_ptr<const cb::LoopSet> loops; };
+    std::vector<UndoEntry> undoStack, redoStack;
+    juce::uint32 lastLoopPush = 0;
+    juce::String lastLoopTag;
+    int loopUndoGroup = 0; // >0 while one action makes several chop edits
+    void pushLoopUndo (const juce::String& tag = {}); // call before a chop edit; same tag within 350 ms merges
     juce::uint32 lastUndoPush = 0;
     float lastPitch = 0;
 public:

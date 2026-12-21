@@ -875,6 +875,23 @@ int main (int argc, char** argv)
             p.setKeyFx (0, 2, {});
         }
         // melody: every key plays Q's chop, so two keys give the same chop at different pitches
+        // chop edits undo through the same Undo
+        {
+            const int before = p.getLoops()->loops[0]->numSlices();
+            p.chopEvery (0, 1.0);
+            CHECK (p.getLoops()->loops[0]->numSlices() != before, "chop every changed the chops");
+            CHECK (p.undo() && p.getLoops()->loops[0]->numSlices() == before, "one undo puts the chops back");
+            CHECK (p.redo() && p.getLoops()->loops[0]->numSlices() != before, "redo does them again");
+            p.undo();
+            cb::KeyFx f; f.gainDb = -12;
+            p.setKeyFx (0, 1, f);
+            CHECK (p.undo() && p.getLoops()->loops[0]->keyFx[1].gainDb == 0, "key settings undo");
+            auto starts = p.getLoops()->loops[0]->slices;
+            starts.push_back ((starts[0] + starts[1]) / 2);
+            p.setMarkers (0, starts);
+            CHECK (p.getLoops()->loops[0]->numSlices() == before + 1 && p.undo() && p.getLoops()->loops[0]->numSlices() == before,
+                   "an added cut can be undone");
+        }
         p.melodyNote = 60;
         const float m1 = keyRms (62), m2 = keyRms (66);
         CHECK (m1 > 0.001f && m2 > 0.001f, "melody mode plays on other keys");
@@ -1206,6 +1223,15 @@ int main (int argc, char** argv)
             ce->getContent().showColours (true); shot ("Colors"); ce->getContent().showColours (false);
             ce->getContent().showTab (2); shot ("Effects");
             ce->getContent().showTab (0); ce->getContent().openLoopEditor (1); shot ("LoopEditor");
+            {
+                auto* lay = p.apvts.getParameter (CbID::keyLayout);
+                const float before = lay->getValue();
+                lay->setValueNotifyingHost (0.0f);
+                shot ("LoopEditor_Classic");
+                ce->getContent().zoomWaveForTest();
+                shot ("LoopEditor_Zoom");
+                lay->setValueNotifyingHost (before);
+            }
             ce->getContent().closeLoopEditor();
             // every theme: screenshot it and check every kind of text is readable
             const auto saved = cbui::Theme::current();
