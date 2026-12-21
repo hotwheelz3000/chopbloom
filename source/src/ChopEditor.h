@@ -178,7 +178,7 @@ private:
     juce::TextButton prevSlice { "<" }, nextSlice { ">" }, hear { "Play" }, onBtn { "On" }, lockBtn { "Lock" },
                      revBtn { "Reverse" }, splitBtn { "Split" };
     juce::TextButton ratchet[4], bus[3];
-    juce::Slider pitch, fadeIn, fade;
+    juce::Slider pitch, fadeIn, fade, stepGate, stepVol;
     juce::Label sliceLabel;
 };
 
@@ -282,21 +282,26 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modeAtt, gridAtt;
     juce::Slider sens, count;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sensAtt, countAtt;
-    juce::TextButton keyBtn { "KEY MATCH" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> keyAtt;
+    juce::TextButton keyBtn { "KEY MATCH" }, drumBtn { "Drum" }, scaleBtn { "SCALE" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> keyAtt, drumAtt, scaleAtt;
 
     // bottom tabs
     juce::TextButton tabBtns[3];
     juce::TextButton prevRhythm { "<" }, nextRhythm { ">" }, sparkle { juce::String::fromUTF8 ("\xe2\x9c\xa6") }, rndClear { "Rnd / Clear" },
                      lockAll { "Lock all" }, unlockAll { "Unlock" };
-    juce::ComboBox rhythmBox, lengthBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> lengthAtt;
+    juce::ComboBox rhythmBox, lengthBox, feelBox;
+    std::unique_ptr<juce::ParameterAttachment> lengthAtt;
+    juce::TextButton shiftLeft, shiftRight;
+    void fillRhythms();
+    void stepRhythm (int dir);
     SeqStrip strip;
     StepPanel panel;
     KeyboardView keys;
     Knob swing, bits, rate, tone, crushLevel, feedback, verb, spaceLevel;
-    juce::ComboBox timeBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> timeAtt;
+    juce::ComboBox timeBox, crushFxBox, spaceFxBox, masterFxBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> timeAtt, crushFxAtt, spaceFxAtt, masterFxAtt;
+    juce::Slider crushFxAmt, spaceFxAmt, masterFxAmt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> crushFxAmtAtt, spaceFxAmtAtt, masterFxAmtAtt;
 
     // keyboard tab
     juce::ComboBox layoutBox;

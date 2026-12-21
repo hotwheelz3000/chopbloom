@@ -832,6 +832,134 @@ int main (int argc, char** argv)
         shareFile.deleteFile();
     }
 
+    { // 19
+        std::cout << "[19] 1.5.0 additions\n";
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        auto renderRms = [&] (ChopBloomProcessor& p, bool& finite) {
+            juce::String problem;
+            auto f = p.renderToFile (2, problem);
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+            double sum = 0; finite = true; int n = 0;
+            if (r)
+            {
+                juce::AudioBuffer<float> b (2, (int) r->lengthInSamples);
+                r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+                n = b.getNumSamples();
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < n; ++i) { const float x = b.getSample (ch, i); if (! std::isfinite (x)) finite = false; sum += x * x; }
+            }
+            r.reset(); f.deleteFile();
+            return n > 0 ? std::sqrt (sum / (2.0 * n)) : 0.0;
+        };
+        ChopBloomProcessor p;
+        loadTestLoops (p, { 0 });
+        setParam (p, CbID::length, 1);
+        auto allSteps = [&] (std::function<void (cb::Step&)> f) {
+            auto pat = p.getPattern();
+            const int n = p.getLoops()->loops[0]->numSlices();
+            for (int i = 0; i < cb::maxSteps; ++i) { auto& s = pat.steps[(size_t) i]; s = {}; s.loop = 0; s.slice = i % n; f (s); }
+            p.setPattern (pat);
+        };
+        bool fin = true;
+        allSteps ([] (cb::Step&) {});
+        const double base = renderRms (p, fin);
+        CHECK (base > 0.01 && fin, "the test beat makes sound");
+        allSteps ([] (cb::Step& s) { s.gainDb = -24; });
+        CHECK (renderRms (p, fin) < base * 0.12, "step volume -24 dB is much quieter");
+        allSteps ([] (cb::Step& s) { s.gate = 0.1f; });
+        CHECK (renderRms (p, fin) < base * 0.8, "a short step gate is quieter");
+        allSteps ([] (cb::Step&) {});
+        p.setMute (0, true);
+        CHECK (renderRms (p, fin) < 1.0e-4, "a muted loop is silent in the beat");
+        p.setSolo (0, true);
+        CHECK (! p.getLoops()->loops[0]->mute && renderRms (p, fin) > base * 0.9, "solo un-mutes and plays");
+        p.setSolo (0, false);
+        // save and restore keep mute, gate and volume
+        p.setMute (0, true);
+        allSteps ([] (cb::Step& s) { s.gate = 0.4f; s.gainDb = -6; });
+        {
+            ChopBloomProcessor q;
+            q.restoreState (p.captureState (true), true);
+            CHECK (q.getLoops()->loops[0] && q.getLoops()->loops[0]->mute, "mute is saved with the project");
+            CHECK (std::abs (q.getPattern().steps[3].gate - 0.4f) < 0.001f && std::abs (q.getPattern().steps[3].gainDb + 6) < 0.001f,
+                   "step gate and volume are saved");
+        }
+        p.setMute (0, false);
+        allSteps ([] (cb::Step&) {});
+
+        // effect slots: every type stays finite and makes sound, a closed filter is darker/quieter
+        for (int t = 1; t < cb::fxCount; ++t)
+        {
+            setParam (p, CbID::masterFx, (float) t); setParam (p, CbID::masterFxAmt, 0.8f);
+            const double v = renderRms (p, fin);
+            CHECK (fin && v > 0.001, juce::String ("master ") + cb::fxNames[t] + " is finite and audible");
+        }
+        setParam (p, CbID::masterFx, 0);
+        {
+            ChopBloomProcessor h; // a bright pluck: little below the closed filter
+            loadTestLoops (h, { 5 });
+            const double open = renderRms (h, fin);
+            setParam (h, CbID::masterFx, (float) cb::fxFilter); setParam (h, CbID::masterFxAmt, 1.0f);
+            const double closed = renderRms (h, fin);
+            CHECK (closed < open * 0.8, "a closed filter takes the highs away");
+        }
+        for (auto id : { CbID::crushFx, CbID::spaceFx })
+        {
+            setParam (p, id, (float) cb::fxDistortion);
+            allSteps ([id] (cb::Step& s) { s.bus = id == CbID::crushFx ? 1 : 2; });
+            CHECK (renderRms (p, fin) > 0.001 && fin, juce::String (id) + " slot works");
+            setParam (p, id, 0);
+        }
+        allSteps ([] (cb::Step&) {});
+
+        // shift
+        {
+            auto pat = p.getPattern();
+            for (int i = 0; i < 16; ++i) pat.steps[(size_t) i].pitch = i - 6;
+            p.setPattern (pat);
+            p.shiftPattern (1);
+            auto q = p.getPattern();
+            CHECK (q.steps[0].pitch == 9 && q.steps[1].pitch == -6 && q.steps[15].pitch == 8, "shift right wraps the last step to the start");
+            p.shiftPattern (-1);
+            CHECK (p.getPattern().steps[0].pitch == -6, "shift left puts it back");
+            CHECK (p.undo() && p.getPattern().steps[0].pitch == 9, "shifts can be undone");
+        }
+        // odd lengths
+        setParam (p, CbID::length, 5);
+        {
+            juce::String problem;
+            auto f = p.renderToFile (2, problem);
+            CHECK (f.existsAsFile(), "14 steps (7/8) renders");
+            f.deleteFile();
+        }
+        setParam (p, CbID::length, 1);
+        // slicing
+        setParam (p, CbID::sliceMode, 4);
+        p.reslice();
+        CHECK (p.getLoops()->loops[0]->numSlices() == 1, "One Shot is one slice");
+        setParam (p, CbID::sliceMode, 0);
+        setParam (p, CbID::sliceDrum, 0);
+        p.reslice();
+        const int plain = p.getLoops()->loops[0]->numSlices();
+        setParam (p, CbID::sliceDrum, 1);
+        p.reslice();
+        CHECK (p.getLoops()->loops[0]->numSlices() >= plain, "Drum finds at least as many hits");
+        setParam (p, CbID::sliceDrum, 0);
+        // scale
+        {
+            const auto j = cb::analysis::scaleJumps (0);
+            auto has = [&] (int v) { return std::find (j.begin(), j.end(), v) != j.end(); };
+            CHECK (has (2) && has (7) && has (12) && has (-12) && ! has (1) && ! has (6), "C major jumps stay in the scale");
+            const auto m = cb::analysis::scaleJumps (12 + 9); // A minor
+            CHECK (std::find (m.begin(), m.end(), 3) != m.end() && std::find (m.begin(), m.end(), 4) == m.end(), "minor uses the minor scale");
+        }
+        // pattern library
+        int dotted = 0, triplet = 0;
+        for (int i = 0; i < cb::numRhythms; ++i) { dotted += cb::rhythms[i].feel == cb::feelDotted; triplet += cb::rhythms[i].feel == cb::feelTriplet; }
+        CHECK (cb::numRhythms == 24 && dotted >= 4 && triplet >= 4, "the library has dotted and triplet patterns");
+        CHECK (std::string (cb::rhythms[8].name) == "Garage Skip", "old pattern numbers are unchanged");
+    }
+
     { // 18
         std::cout << "[18] rearranging steps\n";
         ChopBloomProcessor p;

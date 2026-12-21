@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0
+
+- **Per-step gate and volume** in the step panel: how long each step rings, and −24 to +12 dB for ghost notes and accents.
+- **Slide the beat:** ◀ ▶ in the Sequence toolbar move the whole pattern one step, wrapping round. Dragging steps and the step menu work as before.
+- **More lengths:** 12 (3/4), 14 (7/8) and 24 (6/8) steps, next to 8, 16 and 32.
+- **Pattern filter:** All, Straight, Dotted or Triplet, with patterns listed from fewest hits to most. 8 new dotted and triplet patterns (24 in all).
+- **One Shot** slicing (the whole file is one slice) and a **Drum** option for Transient and Loudness.
+- **Scale** button above Rnd Pitch: random pitch stays in the song key.
+- **Solo and Mute** per loop (loop menu), shown as S or M on the orb. Replace audio keeps the loop's steps, mute and solo.
+- **Extra effect slots** on Crush, Space and the Master: Filter, Distortion, Shaper, Dynamics, Glitch, Grains, Delay or Reverb, each with one Amount.
+- Old projects, presets and Share files open as before; everything new starts off or neutral.
+
 ## 1.4.0
 
 - **Rearrange the sequence.** Drag a step to move it (the steps between shift over); hold Option to copy it onto another step instead. A line shows where it lands. Right-click a step for Copy, Paste, Duplicate to next step, Move left/right, On/Off, Lock and Reset. All of it can be undone.

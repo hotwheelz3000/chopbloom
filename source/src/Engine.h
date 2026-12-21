@@ -4,6 +4,7 @@
 #include <array>
 #include <memory>
 #include <vector>
+#include "Fx.h"
 
 namespace cb
 {
@@ -16,7 +17,7 @@ constexpr int zoneKeys = 6;
 constexpr int zoneStart[maxLoops] = { 60, 66, 48, 54 }; // Q 2 W 3 E R | 5 T 6 Y 7 U | Z S X D C V | G B H N J M
 constexpr double kPi = 3.14159265358979323846;
 
-enum SliceMode { transient = 0, rms, grid, count };
+enum SliceMode { transient = 0, rms, grid, count, oneShot };
 
 struct Loop
 {
@@ -36,6 +37,7 @@ struct Loop
     float keyShift = 0;    // semitones Key Match added
     bool stretch = true;   // follow the DAW tempo
     bool edited = false;   // markers moved by hand: slicing changes leave them alone
+    bool mute = false, solo = false; // in the beat only; keys still play
     double renderedRatio = 1.0; // what `audio` holds: length ratio and shift
     float renderedShift = 0;
     bool clamped = false;  // the tempo change was more than 2x, so it was limited
@@ -88,6 +90,8 @@ struct Step
     float fade = 0;  // fade out, 0..1 of the voice length
     float fadeIn = 0; // fade in, 0..1 of the voice length
     int bus = 0;     // 0 dry, 1 Crush, 2 Space
+    float gate = 1;   // how long this step rings, 0.05..1 of the step
+    float gainDb = 0; // -24..+12
 };
 
 struct Pattern
@@ -108,6 +112,10 @@ struct Params
     float bpm = 120;
     bool play = false;
     int keyLayout = layoutZones;
+    bool scaleLock = false; // random pitch stays in the song key
+    int songKey = -1;       // 0..11 major, 12..23 minor, -1 none
+    int crushFx = 0, spaceFx = 0, masterFx = 0;
+    float crushFxAmt = 0.5f, spaceFxAmt = 0.5f, masterFxAmt = 0.5f;
 };
 
 struct TimeInfo { bool playing = false; double ppq = 0, bpm = 120; };
@@ -116,7 +124,8 @@ struct TimeInfo { bool playing = false; double ppq = 0, bpm = 120; };
 namespace analysis
 {
     std::vector<int> slice (const juce::AudioBuffer<float>&, double sr, int mode, float sensitivity,
-                            int count, int gridDiv, int beats);
+                            int count, int gridDiv, int beats, bool drum = false);
+    std::vector<int> scaleJumps (int songKey); // in-key jumps for random pitch
     void guessTempo (Loop&);      // sets bpm/beats from the length (and the name, if it has one)
     void detectKey (Loop&);       // sets key/minor, or key = -1
     // target: -1 = the first loop that has a key, 0..11 major, 12..23 minor
@@ -187,6 +196,11 @@ private:
     int delayWrite = 0;
     juce::Reverb reverb;
     juce::SmoothedValue<float> volume, crushGain, spaceGain;
+    FxSlot crushFx, spaceFx, masterFx;
+    bool loopSilenced (int loop) const; // muted, or another loop is soloed
+    void scaleCache (int key);
+    std::array<int, 24> cachedJumps {};
+    int numJumps = 0, cachedKey = -100;
 };
 
 juce::uint32 hash (juce::uint32 seed, juce::int64 k);

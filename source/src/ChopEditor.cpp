@@ -569,8 +569,8 @@ void WaveView::mouseDoubleClick (const juce::MouseEvent& e)
 
 static int patternLength (ChopBloomProcessor& proc)
 {
-    static const int lens[] = { 8, 16, 32 };
-    return lens[juce::jlimit (0, 2, (int) proc.apvts.getRawParameterValue (CbID::length)->load())];
+    static const int lens[] = { 8, 16, 32, 12, 24, 14 };
+    return lens[juce::jlimit (0, 5, (int) proc.apvts.getRawParameterValue (CbID::length)->load())];
 }
 
 // peak of each of `buckets` pieces of a slice, for the little waveforms
@@ -698,6 +698,20 @@ void Constellation::paint (juce::Graphics& g)
         g.setColour (inkOn (col));
         g.setFont (font (20.0f));
         g.drawText (String (slot + 1), Rectangle<float> (c.x - r, c.y - r, r * 2, r * 2), Justification::centred);
+        if (l->mute || l->solo)
+        {
+            // M or S badge on the orb's shoulder; a muted orb also dims
+            if (l->mute) { g.setColour (stageColour().withAlpha (0.55f)); g.fillEllipse (c.x - r, c.y - r, r * 2, r * 2); }
+            const auto badge = Rectangle<float> (c.x + r * 0.55f, c.y - r * 0.95f, 20.0f, 20.0f);
+            const auto bc = l->solo ? themeA() : controlColour();
+            g.setColour (bc);
+            g.fillEllipse (badge);
+            g.setColour (inkOn (stageColour()).withAlpha (0.5f));
+            g.drawEllipse (badge, 1.0f);
+            g.setColour (inkOn (bc));
+            g.setFont (font (11.0f));
+            g.drawText (l->solo ? "S" : "M", badge, Justification::centred);
+        }
         // label
         g.setColour (inkOn (stageColour()));
         g.setFont (font (11.0f));
@@ -1195,7 +1209,7 @@ StepPanel::StepPanel (ChopBloomProcessor& p) : proc (p)
     bus[0].setTooltip ("Send this step straight to the output.");
     bus[1].setTooltip ("Send this step through the Crush effect.");
     bus[2].setTooltip ("Send this step through the Space effect (delay and reverb).");
-    for (auto* s : { &pitch, &fadeIn, &fade })
+    for (auto* s : { &pitch, &fadeIn, &fade, &stepGate, &stepVol })
     {
         s->setSliderStyle (juce::Slider::LinearBar);
         s->setColour (juce::Slider::trackColourId, Pal::dynamics.withAlpha (0.6f));
@@ -1216,6 +1230,19 @@ StepPanel::StepPanel (ChopBloomProcessor& p) : proc (p)
     fade.setTextValueSuffix ("% fade out");
     fade.setTooltip ("Fade this step out over part of its length.");
     fade.onValueChange = [this] { commit ([this] (cb::Step& s) { s.fade = (float) fade.getValue() / 100.0f; }); };
+
+    stepGate.setRange (5, 100, 1);
+    stepGate.setDoubleClickReturnValue (true, 100);
+    stepGate.setTextValueSuffix ("% gate");
+    stepGate.setTooltip ("How long this step rings before it cuts off. 100% rings until the next hit (or as long as the Gate knob allows).");
+    stepGate.onValueChange = [this] { commit ([this] (cb::Step& s) { s.gate = (float) stepGate.getValue() / 100.0f; }); };
+    stepVol.setRange (-24, 12, 0.5);
+    stepVol.setDoubleClickReturnValue (true, 0);
+    stepVol.textFromValueFunction = [] (double v) { return (v > 0 ? "+" : "") + juce::String (v, 1) + " dB"; };
+    stepVol.valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue(); };
+    stepVol.updateText();
+    stepVol.setTooltip ("Volume of this step, for quiet ghost notes and loud accents. Double-click for 0 dB.");
+    stepVol.onValueChange = [this] { commit ([this] (cb::Step& s) { s.gainDb = (float) stepVol.getValue(); }); };
 
     prevSlice.onClick = [this] { commit ([this] (cb::Step& s) {
         auto l = proc.getLoops()->loops[(size_t) s.loop]; if (l) s.slice = (s.slice - 1 + l->numSlices()) % l->numSlices(); });
@@ -1277,6 +1304,8 @@ void StepPanel::refresh()
     if (! pitch.isMouseButtonDown()) pitch.setValue (step.pitch, juce::dontSendNotification);
     if (! fadeIn.isMouseButtonDown()) fadeIn.setValue (juce::roundToInt (step.fadeIn * 100), juce::dontSendNotification);
     if (! fade.isMouseButtonDown()) fade.setValue (juce::roundToInt (step.fade * 100), juce::dontSendNotification);
+    if (! stepGate.isMouseButtonDown()) stepGate.setValue (juce::roundToInt (step.gate * 100), juce::dontSendNotification);
+    if (! stepVol.isMouseButtonDown()) stepVol.setValue (step.gainDb, juce::dontSendNotification);
     repaint();
 }
 
@@ -1311,6 +1340,8 @@ void StepPanel::resized()
     revBtn.setBounds (732, 4, 80, 26);
     for (int i = 0; i < 4; ++i) ratchet[i].setBounds (72 + i * 62, 62, 56, 26);
     for (int i = 0; i < 3; ++i) bus[i].setBounds (380 + i * 72, 62, 66, 26);
+    stepGate.setBounds (604, 62, 106, 26);
+    stepVol.setBounds (716, 62, 106, 26);
     const int x0 = 830, w = (getWidth() - x0) ;
     pitch.setBounds (x0, 4, w, 26);
     fadeIn.setBounds (x0, 34, w, 26);
@@ -1501,7 +1532,7 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
         proc.setStep (strip.selected, st);
     };
     combo (modeBox, CbID::sliceMode, modeAtt, themeA(), "Transient: cut at hits. Loudness: cut where the sound swells back up. "
-           "Grid: cut on the beat grid. Equal: a fixed number of equal slices.\nChanging slicing redoes every loop's markers except ones you moved.");
+           "Grid: cut on the beat grid. Equal: a fixed number of equal slices. One Shot: the whole file is one slice (a single hit).\nChanging slicing redoes every loop's markers except ones you moved.");
     combo (gridBox, CbID::grid, gridAtt, themeA(), "Grid size for Grid mode.");
     for (auto* sl : { &sens, &count })
     {
@@ -1514,6 +1545,14 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
     count.setTooltip ("Equal mode: how many slices.");
     sensAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, CbID::sens, sens);
     countAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, CbID::count, count);
+    styleButton (scaleBtn, themeA(), true);
+    scaleBtn.setTooltip ("Scale: Rnd Pitch only jumps to notes in the song key, so it never sounds off-key.");
+    scaleAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, CbID::scaleLock, scaleBtn);
+    addAndMakeVisible (scaleBtn);
+    styleButton (drumBtn, themeA(), true);
+    drumBtn.setTooltip ("Drum: tunes Transient and Loudness slicing for drum hits, so each kick, snare and hat gets its own clean cut.");
+    drumAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, CbID::sliceDrum, drumBtn);
+    addChildComponent (drumBtn);
     styleButton (keyBtn, Pal::width, true);
     keyBtn.setTooltip ("Shifts loops to the chosen key (or the first loop's key on Auto). Drum loops are left alone.");
     keyAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, CbID::keyMatch, keyBtn);
@@ -1532,15 +1571,26 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
         addAndMakeVisible (tabBtns[i]);
     }
     rhythmBox.getProperties().set ("accent", (juce::int64) themeB().getARGB());
-    for (int i = 0; i < cb::numRhythms; ++i) rhythmBox.addItem (cb::rhythms[i].name, i + 1);
+    feelBox.addItemList ({ "All", "Straight", "Dotted", "Triplet" }, 1);
+    feelBox.setSelectedId (1, juce::dontSendNotification);
+    feelBox.setTooltip ("Show all patterns, or only straight, dotted or triplet ones. Patterns are listed from fewest hits to most.");
+    feelBox.onChange = [this] { fillRhythms(); };
+    addAndMakeVisible (feelBox);
+    fillRhythms();
+    shiftLeft.setButtonText (juce::String::fromUTF8 ("\xe2\x97\x80"));
+    shiftRight.setButtonText (juce::String::fromUTF8 ("\xe2\x96\xb6"));
+    shiftLeft.setTooltip ("Slide the whole beat one step left. The first step wraps round to the end.");
+    shiftRight.setTooltip ("Slide the whole beat one step right. The last step wraps round to the start.");
+    shiftLeft.onClick = [this] { proc.shiftPattern (-1); selectStep ((strip.selected + patternLength (proc) - 1) % patternLength (proc)); afterPatternChange(); };
+    shiftRight.onClick = [this] { proc.shiftPattern (1); selectStep ((strip.selected + 1) % patternLength (proc)); afterPatternChange(); };
     rhythmBox.setTextWhenNothingSelected (juce::String::fromUTF8 ("Choose\xe2\x80\xa6"));
     rhythmBox.setTooltip ("Pattern library: puts a rhythm on the steps (on/off, ratchets, reverses, fades) and keeps your slice choices.");
     rhythmBox.onChange = [this] {
         const int id = rhythmBox.getSelectedId();
         if (id > 0 && id - 1 != proc.currentRhythm) { proc.applyRhythm (id - 1); afterPatternChange(); }
     };
-    prevRhythm.onClick = [this] { proc.applyRhythm ((proc.currentRhythm + cb::numRhythms - 1) % cb::numRhythms); afterPatternChange(); };
-    nextRhythm.onClick = [this] { proc.applyRhythm ((proc.currentRhythm + 1) % cb::numRhythms); afterPatternChange(); };
+    prevRhythm.onClick = [this] { stepRhythm (-1); };
+    nextRhythm.onClick = [this] { stepRhythm (1); };
     sparkle.setTooltip ("Randomize just the rhythm: which steps play and their ratchets.");
     sparkle.onClick = [this] { proc.randomize (ChopBloomProcessor::rndRhythm); afterPatternChange(); };
     rndClear.setTooltip ("Randomize or clear one part of the sequence.");
@@ -1573,10 +1623,25 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
     lockAll.setTooltip ("Lock every step so randomizing leaves them alone.");
     lockAll.onClick = [this] { proc.setAllLocks (true); afterPatternChange(); };
     unlockAll.onClick = [this] { proc.setAllLocks (false); afterPatternChange(); };
-    for (auto* b : { &prevRhythm, &nextRhythm, &sparkle, &rndClear }) { styleButton (*b, themeB()); addAndMakeVisible (*b); }
+    for (auto* b : { &prevRhythm, &nextRhythm, &sparkle, &rndClear, &shiftLeft, &shiftRight }) { styleButton (*b, themeB()); addAndMakeVisible (*b); }
     for (auto* b : { &lockAll, &unlockAll }) { styleButton (*b, Pal::output); addAndMakeVisible (*b); }
     addAndMakeVisible (rhythmBox);
-    combo (lengthBox, CbID::length, lengthAtt, themeB(), "How many steps the sequence has.");
+    {
+        // listed short to long; the item ID is the parameter's choice + 1
+        const std::pair<int, const char*> lens[] = { { 0, "8 steps" }, { 3, "12 steps (3/4)" }, { 5, "14 steps (7/8)" },
+                                                     { 1, "16 steps" }, { 4, "24 steps (6/8)" }, { 2, "32 steps" } };
+        for (auto& [choice, name] : lens) lengthBox.addItem (name, choice + 1);
+        lengthBox.getProperties().set ("accent", (juce::int64) themeB().getARGB());
+        lengthBox.setTooltip ("How many steps the sequence has. 12, 14 and 24 are for 3/4, 7/8 and 6/8 grooves.");
+        addAndMakeVisible (lengthBox);
+        auto* p = s.getParameter (CbID::length);
+        lengthAtt = std::make_unique<juce::ParameterAttachment> (*p, [this] (float v) {
+            lengthBox.setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification); });
+        lengthBox.onChange = [this] {
+            if (lengthBox.getSelectedId() > 0) lengthAtt->setValueAsCompleteGesture ((float) (lengthBox.getSelectedId() - 1));
+        };
+        lengthAtt->sendInitialUpdate();
+    }
     strip.onSelect = [this] (int i) { selectStep (i); };
     strip.onChanged = [this] { afterPatternChange(); };
     addAndMakeVisible (strip);
@@ -1606,6 +1671,28 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
     addChildComponent (keys);
     for (auto* k : { &swing, &bits, &rate, &tone, &crushLevel, &feedback, &verb, &spaceLevel }) addChildComponent (*k);
     combo (timeBox, CbID::delayDiv, timeAtt, Pal::space, "Delay time, synced to the tempo.");
+    {
+        const juce::String fxTip = "Filter closes a low-pass, Distortion drives, Shaper folds the wave, Dynamics compresses, "
+                                   "Glitch repeats tiny bits in time, Grains smears, Delay echoes in 3/16, Reverb adds room.";
+        combo (crushFxBox, CbID::crushFx, crushFxAtt, themeA(), "An extra effect after Crush. " + fxTip);
+        combo (spaceFxBox, CbID::spaceFx, spaceFxAtt, themeA(), "An extra effect after Space. " + fxTip);
+        combo (masterFxBox, CbID::masterFx, masterFxAtt, themeA(), "An effect on everything ChopBloom plays. " + fxTip);
+        for (auto* b : { &crushFxBox, &spaceFxBox, &masterFxBox }) b->setVisible (false);
+        for (auto* sl : { &crushFxAmt, &spaceFxAmt, &masterFxAmt })
+        {
+            sl->setSliderStyle (juce::Slider::LinearBar);
+            sl->setTooltip ("How much of the extra effect.");
+            addChildComponent (*sl);
+        }
+        crushFxAmtAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, CbID::crushFxAmt, crushFxAmt);
+        spaceFxAmtAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, CbID::spaceFxAmt, spaceFxAmt);
+        masterFxAmtAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, CbID::masterFxAmt, masterFxAmt);
+        for (auto* sl : { &crushFxAmt, &spaceFxAmt, &masterFxAmt })
+        {
+            sl->textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100)) + "% amount"; };
+            sl->updateText();
+        }
+    }
 
     // ---- bottom bar
     styleButton (presetBtn, themeA());
@@ -1801,7 +1888,8 @@ void EditorContent::updateVisibility()
     const bool seq = tab == 0;
     for (juce::Component* c : { (juce::Component*) &prevRhythm, (juce::Component*) &nextRhythm, (juce::Component*) &sparkle,
                                 (juce::Component*) &rndClear, (juce::Component*) &lockAll, (juce::Component*) &unlockAll,
-                                (juce::Component*) &rhythmBox, (juce::Component*) &lengthBox, (juce::Component*) &strip, (juce::Component*) &panel })
+                                (juce::Component*) &rhythmBox, (juce::Component*) &lengthBox, (juce::Component*) &strip, (juce::Component*) &panel,
+                                (juce::Component*) &feelBox, (juce::Component*) &shiftLeft, (juce::Component*) &shiftRight })
         c->setVisible (seq);
     keys.setVisible (tab == 1);
     layoutBox.setVisible (tab == 1);
@@ -1810,14 +1898,18 @@ void EditorContent::updateVisibility()
     if (tab != 1 && keys.assignNote >= 0) { keys.assignNote = -1; keys.onAssignChanged (-1); }
     for (juce::Component* c : { (juce::Component*) &swing, (juce::Component*) &bits, (juce::Component*) &rate, (juce::Component*) &tone,
                                 (juce::Component*) &crushLevel, (juce::Component*) &feedback, (juce::Component*) &verb,
-                                (juce::Component*) &spaceLevel, (juce::Component*) &timeBox })
+                                (juce::Component*) &spaceLevel, (juce::Component*) &timeBox, (juce::Component*) &crushFxBox,
+                                (juce::Component*) &spaceFxBox, (juce::Component*) &masterFxBox, (juce::Component*) &crushFxAmt,
+                                (juce::Component*) &spaceFxAmt, (juce::Component*) &masterFxAmt })
         c->setVisible (tab == 2);
 
     stage.setVisible (! loopEditor);
     for (auto* k : { &gate, &nudge, &chance, &tight, &randPitch }) k->setVisible (! loopEditor);
+    scaleBtn.setVisible (! loopEditor);
     for (juce::Component* c : { (juce::Component*) &backBtn, (juce::Component*) &loopMenuBtn, (juce::Component*) &loopTitle,
                                 (juce::Component*) &wave, (juce::Component*) &keyBtn, (juce::Component*) &modeBox,
-                                (juce::Component*) &gridBox, (juce::Component*) &sens, (juce::Component*) &count })
+                                (juce::Component*) &gridBox, (juce::Component*) &sens, (juce::Component*) &count,
+                                (juce::Component*) &drumBtn })
         c->setVisible (loopEditor);
 }
 
@@ -1984,6 +2076,35 @@ void EditorContent::chooseFileFor (int slot)
                           });
 }
 
+void EditorContent::fillRhythms()
+{
+    // filtered by feel, listed from fewest hits to most
+    const int feel = feelBox.getSelectedId() - 2; // -1 = all
+    std::vector<std::pair<int, int>> list;
+    for (int i = 0; i < cb::numRhythms; ++i)
+    {
+        if (feel >= 0 && cb::rhythms[i].feel != feel) continue;
+        int hits = 0;
+        for (const char* p = cb::rhythms[i].steps; *p; ++p) if (*p != '.') hits += (*p >= '2' && *p <= '4') ? *p - '0' : 1;
+        list.push_back ({ hits, i });
+    }
+    std::stable_sort (list.begin(), list.end());
+    rhythmBox.clear (juce::dontSendNotification);
+    for (auto& [hits, i] : list) rhythmBox.addItem (juce::String (cb::rhythms[i].name) + "  (" + juce::String (hits) + ")", i + 1);
+    rhythmBox.setSelectedId (proc.currentRhythm + 1, juce::dontSendNotification);
+}
+
+void EditorContent::stepRhythm (int dir)
+{
+    const int n = rhythmBox.getNumItems();
+    if (n == 0) return;
+    int at = -1;
+    for (int k = 0; k < n; ++k) if (rhythmBox.getItemId (k) == proc.currentRhythm + 1) at = k;
+    at = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + dir + n) % n;
+    proc.applyRhythm (rhythmBox.getItemId (at) - 1);
+    afterPatternChange();
+}
+
 void EditorContent::openSlotMenu (int slot, juce::Component* target)
 {
     const auto l = proc.getLoops()->loops[(size_t) slot];
@@ -1993,6 +2114,9 @@ void EditorContent::openSlotMenu (int slot, juce::Component* target)
     if (l)
     {
         m.addItem (3, "Edit slices");
+        m.addSeparator();
+        m.addItem (20, "Solo (only this loop plays in the beat)", true, l->solo);
+        m.addItem (21, "Mute (this loop is silent in the beat)", true, l->mute);
         m.addSeparator();
         m.addItem (10, "Stretch to song tempo", true, l->stretch);
         m.addItem (11, "Set loop tempo... (now " + juce::String (l->bpm, 1) + " BPM)");
@@ -2014,6 +2138,8 @@ void EditorContent::openSlotMenu (int slot, juce::Component* target)
         if (r == 1) chooseFileFor (slot);
         else if (r == 2) { if (loopEditor && slot == proc.selectedSlot) closeLoopEditor(); proc.clearSlot (slot); }
         else if (r == 3) openLoopEditor (slot);
+        else if (r == 20 && l) proc.setSolo (slot, ! l->solo);
+        else if (r == 21 && l) proc.setMute (slot, ! l->mute);
         else if (r == 10 && l) proc.setStretch (slot, ! l->stretch);
         else if (r == 11 && l)
         {
@@ -2158,7 +2284,7 @@ void EditorContent::paint (juce::Graphics& g)
         g.setColour (dimOn (stc));
         g.setFont (labelFont());
         g.drawText ("SLICE BY", 36, 362, 60, 26, Justification::centredLeft);
-        g.drawText ("SENSITIVITY", 252, 362, 80, 26, Justification::centredLeft);
+        g.drawText ("SENSITIVITY", 260, 362, 80, 26, Justification::centredLeft);
         g.drawText ("SLICES", 520, 362, 50, 26, Justification::centredLeft);
         g.drawText ("GRID", 714, 362, 40, 26, Justification::centredLeft);
         g.setFont (font (10.5f, false));
@@ -2184,12 +2310,6 @@ void EditorContent::paint (juce::Graphics& g)
         g.setFont (labelFont());
         g.drawText ("KEY LAYOUT", 420, 410, 102, 28, Justification::centredRight);
     }
-    if (tab == 0)
-    {
-        g.setColour (dimOn (bg));
-        g.setFont (labelFont());
-        g.drawText ("PATTERN", 410, 410, 70, 28, Justification::centredRight);
-    }
     if (tab == 2)
     {
         g.setFont (labelFont (11.0f));
@@ -2197,14 +2317,19 @@ void EditorContent::paint (juce::Graphics& g)
         g.drawText ("GROOVE", 40, 456, 120, 16, Justification::centredLeft);
         g.drawText ("CRUSH", 190, 456, 120, 16, Justification::centredLeft);
         g.drawText ("SPACE", 600, 456, 120, 16, Justification::centredLeft);
+        g.drawText ("MASTER", 990, 456, 150, 16, Justification::centredLeft);
         g.setColour (dimOn (stc));
         g.setFont (labelFont());
         g.drawText ("TIME", 604, 496, 90, 16, Justification::centred);
+        g.drawText ("EXTRA EFFECT", 190, 576, 200, 14, Justification::centredLeft);
+        g.drawText ("EXTRA EFFECT", 604, 576, 200, 14, Justification::centredLeft);
+        g.drawText ("EFFECT ON EVERYTHING", 990, 480, 160, 14, Justification::centredLeft);
         g.setFont (font (11.0f, false));
         g.drawText ("Send steps to Crush or Space from the Sequence tab.", 40, 630, 600, 18, Justification::centredLeft);
         g.setColour (inkOn (stc).withAlpha (0.15f));
         g.drawVerticalLine (170, 460, 620);
         g.drawVerticalLine (580, 460, 620);
+        g.drawVerticalLine (972, 460, 620);
     }
 
     // bottom bar: logo and version
@@ -2242,12 +2367,14 @@ void EditorContent::resized()
     const int kw = 72, kx = 790;
     gate.setBounds (kx, 310, kw, 86); nudge.setBounds (kx + kw, 310, kw, 86); chance.setBounds (kx + 2 * kw, 310, kw, 86);
     tight.setBounds (kx + 3 * kw, 310, kw, 86); randPitch.setBounds (kx + 4 * kw, 310, kw, 86);
+    scaleBtn.setBounds (kx + 4 * kw + 10, 290, kw - 20, 18);
     backBtn.setBounds (36, 84, 80, 26);
     loopTitle.setBounds (126, 84, 900, 26);
     loopMenuBtn.setBounds (1034, 84, 110, 26);
     wave.setBounds (36, 118, 1108, 236);
-    modeBox.setBounds (96, 362, 140, 26);
-    sens.setBounds (334, 362, 170, 26);
+    modeBox.setBounds (96, 362, 108, 26);
+    drumBtn.setBounds (208, 362, 46, 26);
+    sens.setBounds (338, 362, 166, 26);
     count.setBounds (572, 362, 130, 26);
     gridBox.setBounds (748, 362, 90, 26);
     keyBtn.setBounds (852, 362, 116, 26);
@@ -2255,25 +2382,31 @@ void EditorContent::resized()
 
     // tabs + sequence toolbar
     for (int i = 0; i < 3; ++i) tabBtns[i].setBounds (22 + i * 111, 412, 110, 24);
-    prevRhythm.setBounds (486, 410, 28, 28);
-    rhythmBox.setBounds (516, 410, 190, 28);
-    nextRhythm.setBounds (708, 410, 28, 28);
-    sparkle.setBounds (742, 410, 34, 28);
-    rndClear.setBounds (782, 410, 104, 28);
-    lockAll.setBounds (894, 410, 76, 28);
-    unlockAll.setBounds (974, 410, 70, 28);
-    lengthBox.setBounds (1050, 410, 110, 28);
+    feelBox.setBounds (364, 410, 86, 28);
+    prevRhythm.setBounds (454, 410, 28, 28);
+    rhythmBox.setBounds (484, 410, 168, 28);
+    nextRhythm.setBounds (654, 410, 28, 28);
+    sparkle.setBounds (688, 410, 30, 28);
+    rndClear.setBounds (722, 410, 92, 28);
+    shiftLeft.setBounds (820, 410, 28, 28);
+    shiftRight.setBounds (850, 410, 28, 28);
+    lockAll.setBounds (884, 410, 68, 28);
+    unlockAll.setBounds (956, 410, 62, 28);
+    lengthBox.setBounds (1024, 410, 136, 28);
 
     // bottom panel
     strip.setBounds (32, 454, 1116, 100);
     panel.setBounds (32, 562, 1116, 96);
     keys.setBounds (32, 456, 1116, 198);
-    const int ky = 480, kh = 100, ew = 86;
+    const int ky = 476, kh = 96, ew = 86;
     swing.setBounds (52, ky, ew, kh);
     bits.setBounds (190, ky, ew, kh); rate.setBounds (190 + ew, ky, ew, kh); tone.setBounds (190 + 2 * ew, ky, ew, kh);
     crushLevel.setBounds (190 + 3 * ew, ky, ew, kh);
     timeBox.setBounds (604, ky + 36, 90, 26);
     feedback.setBounds (704, ky, ew, kh); verb.setBounds (704 + ew, ky, ew, kh); spaceLevel.setBounds (704 + 2 * ew, ky, ew, kh);
+    crushFxBox.setBounds (190, 592, 140, 26); crushFxAmt.setBounds (336, 592, 196, 26);
+    spaceFxBox.setBounds (604, 592, 140, 26); spaceFxAmt.setBounds (750, 592, 206, 26);
+    masterFxBox.setBounds (990, 500, 150, 26); masterFxAmt.setBounds (990, 536, 150, 26);
 
     // bottom bar
     prevPreset.setBounds (250, 676, 30, 32);

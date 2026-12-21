@@ -36,6 +36,14 @@ namespace CbID
     static constexpr const char* volume    = "volume";
     static constexpr const char* bpm       = "bpm";
     static constexpr const char* play      = "play";
+    static constexpr const char* sliceDrum = "sliceDrum"; // Transient / Loudness tuned for drum hits
+    static constexpr const char* scaleLock = "scaleLock"; // Rnd Pitch stays in the song key
+    static constexpr const char* crushFx   = "crushFx";
+    static constexpr const char* crushFxAmt= "crushFxAmt";
+    static constexpr const char* spaceFx   = "spaceFx";
+    static constexpr const char* spaceFxAmt= "spaceFxAmt";
+    static constexpr const char* masterFx  = "masterFx";
+    static constexpr const char* masterFxAmt="masterFxAmt";
 }
 
 class ChopBloomProcessor : public juce::AudioProcessor,
@@ -81,6 +89,8 @@ public:
     void setKeyOverride (int slot, int key); // -1 auto, 0..11 major, 12..23 minor
     void setUserShift (int slot, int semitones);
     void setLoopBpm (int slot, double bpm);
+    void setMute (int slot, bool on);
+    void setSolo (int slot, bool on);
     double targetBpm() const;
     bool waitForRenders (int timeoutMs);     // message thread: finish pending stretches now
     bool rendersPending() const;
@@ -95,6 +105,7 @@ public:
     void setPattern (const cb::Pattern&);
     void setStep (int index, const cb::Step&);
     void moveStep (int from, int to, bool copy); // drag in the sequence: move shifts the steps between, copy overwrites
+    void shiftPattern (int dir);                 // slide the whole beat one step (-1 left, +1 right), wrapping round
 
     enum RandomWhat { rndAll = 0, rndRhythm, rndSlices, rndSamples, rndPitch, rndRatchets };
     enum ClearWhat { clrPitch = 0, clrRatchets, clrFades, clrBuses, clrReverse, clrAllOn };
@@ -111,6 +122,8 @@ public:
     bool canUndo() const { return ! undoStack.empty(); }
     bool canRedo() const { return ! redoStack.empty(); }
     juce::String songKey() const;           // e.g. "D min", after Key Match and Pitch
+    int songKeyIndex() const;               // 0..11 major, 12..23 minor, -1 none
+    std::atomic<int> songKeyCache { -1 };   // for the audio thread
     float globalShift() const;
     std::atomic<int> patternVersion { 0 };
 

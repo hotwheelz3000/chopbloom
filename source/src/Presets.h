@@ -36,7 +36,8 @@ inline const Guide guides[] = {
 constexpr int numGuides = (int) (sizeof (guides) / sizeof (guides[0]));
 
 // Pattern library: . off, x hit, 2-4 ratchet, r reverse, f fade out, i fade in
-struct Rhythm { const char* name; const char* steps; };
+enum RhythmFeel { feelStraight = 0, feelDotted, feelTriplet };
+struct Rhythm { const char* name; const char* steps; int feel = feelStraight; };
 inline const Rhythm rhythms[] = {
     { "Straight 16ths",  "xxxxxxxxxxxxxxxx" },
     { "Eighths",         "x.x.x.x.x.x.x.x." },
@@ -45,7 +46,7 @@ inline const Rhythm rhythms[] = {
     { "Half-time",       "x...x.....x..x.." },
     { "Trap Rolls",      "x..x..x.x3x.x.4x" },
     { "Breakbeat",       "x.x..x.xx.x..x.x" },
-    { "Dembow",          "x..x..x.x..x..x." },
+    { "Dembow",          "x..x..x.x..x..x.", feelDotted },
     { "Garage Skip",     "x..x.x..x.xx..x." },
     { "Offbeats",        ".x.x.x.x.x.x.x.x" },
     { "Stutter",         "x2x.x2x.x2x.x4x." },
@@ -54,6 +55,15 @@ inline const Rhythm rhythms[] = {
     { "Build-up",        "x...x...x.x.2222" },
     { "Reverse Tails",   "x..r..x.x..r..xr" },
     { "Fade Swells",     "i..xi..xi..xi.fx" },
+    // added in 1.5.0 (new ones go at the end so saved projects and presets keep theirs)
+    { "Dotted 8ths",     "x..x..x..x..x..x", feelDotted },
+    { "Dotted Bounce",   "x..x..x...x..x..", feelDotted },
+    { "Dotted Half",     "x.....x.....x...", feelDotted },
+    { "3-3-2 Fill",      "x..x..x.x..x.x2x", feelDotted },
+    { "Triplet Rolls",   "x...3...x...3..3", feelTriplet },
+    { "Triplet Hats",    "3.3.3.3.3.3.3.3.", feelTriplet },
+    { "Trap Triplets",   "x..3..x.3.x.3.33", feelTriplet },
+    { "Triplet Skip",    "x.3.x..3x.3..3.x", feelTriplet },
 };
 constexpr int numRhythms = (int) (sizeof (rhythms) / sizeof (rhythms[0]));
 
@@ -119,7 +129,7 @@ inline const std::vector<FactoryPreset>& factoryPresets()
             for (int i = 0; i < (int) f.names.size(); ++i)
             {
                 const float t = i / 9.0f;
-                const int rhythm = (i % 3 == 2) ? (int) ((seed * 7u) % (unsigned) numRhythms) : -1;
+                const int rhythm = (i % 3 == 2) ? (int) ((seed * 7u) % 16u) : -1; // the first 16 patterns, as before
                 add (f.names[(size_t) i], f.cat, f.mode, i % 4 == 3 ? 8 : f.cnt, f.grd, i % 5 == 4 ? 32 : 16,
                      f.sens + 0.1f * std::sin (i * 1.3f), clamp01 (f.swing + 0.08f * (t - 0.5f)), clamp01 (f.chance - 0.05f * (i % 3)),
                      clamp01 (f.nudge + 0.05f * (i % 2)), clamp01 (f.rp + 0.05f * ((i + 1) % 3 == 0)), clamp01 (f.gate - 0.1f * (i % 4) * 0.5f),

@@ -125,7 +125,7 @@ static std::vector<int> equal (int length, int parts)
     return pts;
 }
 
-static std::vector<int> transients (const juce::AudioBuffer<float>& a, double sr, float sens)
+static std::vector<int> transients (const juce::AudioBuffer<float>& a, double sr, float sens, bool drum)
 {
     const int n = a.getNumSamples();
     const int hop = juce::jmax (64, (int) std::round (sr / 172.0)), win = hop * 2;
@@ -133,7 +133,9 @@ static std::vector<int> transients (const juce::AudioBuffer<float>& a, double sr
     std::vector<float> db ((size_t) juce::jmax (1, frames), -100.0f);
     float prev = 0, peakDb = -100;
     std::vector<float> emph ((size_t) n);
-    for (int i = 0; i < n; ++i) { const float m = monoAt (a, i); emph[(size_t) i] = 0.5f * m + (m - prev); prev = m; }
+    // Drum: weight the sharp part of each hit more, so quiet hats and ghost snares get their own cut
+    const float body = drum ? 0.2f : 0.5f, edge = drum ? 1.6f : 1.0f;
+    for (int i = 0; i < n; ++i) { const float m = monoAt (a, i); emph[(size_t) i] = body * m + edge * (m - prev); prev = m; }
     for (int f = 0; f < frames; ++f)
     {
         double e = 0;
@@ -141,8 +143,8 @@ static std::vector<int> transients (const juce::AudioBuffer<float>& a, double sr
         db[(size_t) f] = (float) (10.0 * std::log10 (e / win + 1.0e-12));
         peakDb = juce::jmax (peakDb, db[(size_t) f]);
     }
-    const float rise = juce::jmap (juce::jlimit (0.0f, 1.0f, sens), 15.0f, 3.0f);
-    const int gap = juce::jmax (1, (int) (0.07 * sr / hop));
+    const float rise = juce::jmap (juce::jlimit (0.0f, 1.0f, sens), 15.0f, 3.0f) - (drum ? 2.0f : 0.0f);
+    const int gap = juce::jmax (1, (int) ((drum ? 0.045 : 0.07) * sr / hop));
     std::vector<float> flux ((size_t) juce::jmax (1, frames), 0.0f);
     for (int f = 1; f < frames; ++f) flux[(size_t) f] = juce::jmax (0.0f, db[(size_t) f] - db[(size_t) (f - 1)]);
     std::vector<int> pts;
@@ -166,10 +168,10 @@ static std::vector<int> transients (const juce::AudioBuffer<float>& a, double sr
     return pts;
 }
 
-static std::vector<int> loudness (const juce::AudioBuffer<float>& a, double sr, float sens)
+static std::vector<int> loudness (const juce::AudioBuffer<float>& a, double sr, float sens, bool drum)
 {
     const int n = a.getNumSamples();
-    const int hop = juce::jmax (32, (int) (sr / 100.0)), win = hop * 2;
+    const int hop = juce::jmax (32, (int) (sr / (drum ? 200.0 : 100.0))), win = hop * 2;
     const int frames = n / hop;
     std::vector<float> db ((size_t) juce::jmax (1, frames), -100.0f);
     float peakDb = -100;
@@ -182,30 +184,47 @@ static std::vector<int> loudness (const juce::AudioBuffer<float>& a, double sr, 
     }
     const float gate = peakDb - juce::jmap (juce::jlimit (0.0f, 1.0f, sens), 30.0f, 8.0f);
     std::vector<int> pts;
-    int below = 3;
+    const int quiet = drum ? 2 : 3; // Drum: cut tighter, right before each hit
+    int below = quiet;
     for (int f = 0; f < frames; ++f)
     {
         if (db[(size_t) f] < gate - 3.0f) ++below;
         else if (db[(size_t) f] >= gate)
         {
-            if (below >= 3) pts.push_back (juce::jmax (0, f * hop - (int) (sr * 0.005)));
+            if (below >= quiet) pts.push_back (juce::jmax (0, f * hop - (int) (sr * (drum ? 0.002 : 0.005))));
             below = 0;
         }
     }
     return pts;
 }
 
-std::vector<int> slice (const juce::AudioBuffer<float>& a, double sr, int mode, float sens, int count, int gridDiv, int beats)
+std::vector<int> slice (const juce::AudioBuffer<float>& a, double sr, int mode, float sens, int count, int gridDiv, int beats, bool drum)
 {
     const int n = a.getNumSamples();
     if (n <= 0) return { 0 };
     switch (mode)
     {
-        case transient: return tidy (a, sr, transients (a, sr, sens));
-        case rms:       return tidy (a, sr, loudness (a, sr, sens));
+        case transient: return tidy (a, sr, transients (a, sr, sens, drum));
+        case rms:       return tidy (a, sr, loudness (a, sr, sens, drum));
+        case oneShot:   return { 0 };
         case grid:      return tidy (a, sr, equal (n, juce::jmax (1, (int) std::round (beats * gridDiv / 4.0))));
         default:        return tidy (a, sr, equal (n, count));
     }
+}
+
+std::vector<int> scaleJumps (int songKey)
+{
+    // intervals from the key's root that land on the scale, an octave each way
+    static const int major[] = { 0, 2, 4, 5, 7, 9, 11 }, minor[] = { 0, 2, 3, 5, 7, 8, 10 };
+    const int* sc = songKey >= 12 ? minor : major;
+    std::vector<int> out;
+    for (int j = -12; j <= 12; ++j)
+    {
+        if (j == 0) continue;
+        const int d = ((j % 12) + 12) % 12;
+        for (int i = 0; i < 7; ++i) if (sc[i] == d) { out.push_back (j); break; }
+    }
+    return out;
 }
 
 void guessTempo (Loop& l)
@@ -368,6 +387,7 @@ void Engine::prepare (double sampleRate, int blockSize)
     space.setSize (2, maxBlock, false, true, false);
     delayLine.setSize (2, (int) (sr * 4.0) + 8);
     reverb.setSampleRate (sr);
+    for (auto* fx : { &crushFx, &spaceFx, &masterFx }) fx->prepare (sr);
     for (auto* s : { &volume, &crushGain, &spaceGain }) s->reset (sr, 0.03);
     volume.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (prm.volumeDb));
     crushGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (prm.crushLevelDb));
@@ -381,6 +401,7 @@ void Engine::reset()
     delayLine.clear();
     delayWrite = 0;
     reverb.reset();
+    crushFx.reset(); spaceFx.reset(); masterFx.reset();
     holdL = holdR = lpL = lpR = 0;
     holdCount = 0;
     internalPpq = 0;
@@ -396,6 +417,31 @@ void Engine::setLoops (std::shared_ptr<const LoopSet> set)
     loops = std::move (set);
     for (auto& v : voices)
         if (v.active && v.release < 0) { v.release = 0; v.releaseLen = juce::jmax (8, (int) (sr * 0.002)); }
+}
+
+bool Engine::loopSilenced (int loop) const
+{
+    if (! loops || loop < 0 || loop >= maxLoops) return false;
+    bool anySolo = false;
+    for (auto& l : loops->loops) if (l && l->solo) anySolo = true;
+    const auto& l = loops->loops[(size_t) loop];
+    return l && (l->mute || (anySolo && ! l->solo));
+}
+
+void Engine::scaleCache (int key)
+{
+    if (key == cachedKey) return;
+    // no allocation here: this runs on the audio thread
+    static const int major[] = { 0, 2, 4, 5, 7, 9, 11 }, minor[] = { 0, 2, 3, 5, 7, 8, 10 };
+    const int* sc = key >= 12 ? minor : major;
+    numJumps = 0;
+    for (int j = -12; j <= 12; ++j)
+    {
+        if (j == 0) continue;
+        const int d = ((j % 12) + 12) % 12;
+        for (int i = 0; i < 7; ++i) if (sc[i] == d && numJumps < (int) cachedJumps.size()) { cachedJumps[(size_t) numJumps++] = j; break; }
+    }
+    cachedKey = key;
 }
 
 void Engine::audition (int loop, int slice) { auditionLoop = loop; auditionSlice = slice; }
@@ -522,6 +568,7 @@ void Engine::renderBuses (int n)
         cl[i] = std::tanh (lpL * 1.3f) * g;
         cr[i] = std::tanh (lpR * 1.3f) * g;
     }
+    crushFx.process (cl, cr, n, prm.crushFx, prm.crushFxAmt, prm.bpm);
 
     // Space: tempo-synced ping-pong delay into a reverb
     static const double divBeats[] = { 0.5, 0.75, 1.0, 1.5 };
@@ -554,6 +601,7 @@ void Engine::renderBuses (int n)
     reverb.processStereo (sl, sR, n);
     spaceGain.setTargetValue (juce::Decibels::decibelsToGain (prm.spaceLevelDb));
     for (int i = 0; i < n; ++i) { const float g = spaceGain.getNextValue(); sl[i] *= g; sR[i] *= g; }
+    spaceFx.process (sl, sR, n, prm.spaceFx, prm.spaceFxAmt, prm.bpm);
 }
 
 void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, const TimeInfo& time)
@@ -636,12 +684,24 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
                 const int pick = rng.nextInt (6);
                 static const int jumps[] = { -12, -7, -5, 5, 7, 12 };
                 double semis = s.pitch;
-                if (pitchDraw < prm.randPitch) semis += jumps[pick];
+                if (pitchDraw < prm.randPitch)
+                {
+                    if (prm.scaleLock && prm.songKey >= 0)
+                    {
+                        scaleCache (prm.songKey);
+                        if (numJumps > 0) semis += cachedJumps[(size_t) rng.nextInt (numJumps)];
+                    }
+                    else semis += jumps[pick];
+                }
                 const int hits = juce::jlimit (1, 4, s.ratchet);
                 const double stepLen = 0.25 / perSample;
-                const int limit = prm.gate < 0.995f ? juce::jmax (64, (int) (stepLen / hits * prm.gate)) : (1 << 30);
+                const float gate = prm.gate * juce::jlimit (0.05f, 1.0f, s.gate);
+                const int limit = gate < 0.995f ? juce::jmax (64, (int) (stepLen / hits * gate)) : (1 << 30);
                 chokeSequencer (pos);
-                startVoice (s.loop, s.slice, pos, semis, s.reverse, s.bus, 0.85f, limit, s.fade, true, -1, s.fadeIn);
+                if (! loopSilenced (s.loop))
+                    startVoice (s.loop, s.slice, pos, semis, s.reverse, s.bus,
+                                0.85f * juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, s.gainDb)),
+                                limit, s.fade, true, -1, s.fadeIn);
             }
             else if (ev.kind == 1)
             {
@@ -660,6 +720,12 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
         }
         renderVoices (pos, n);
         renderBuses (n);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            dry.addFrom (ch, 0, crush, ch, 0, n);
+            dry.addFrom (ch, 0, space, ch, 0, n);
+        }
+        masterFx.process (dry.getWritePointer (0), dry.getWritePointer (1), n, prm.masterFx, prm.masterFxAmt, bpm);
 
         volume.setTargetValue (juce::Decibels::decibelsToGain (prm.volumeDb));
         const int chans = out.getNumChannels();
@@ -669,9 +735,8 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
             for (int c = 0; c < chans; ++c)
             {
                 const int src = juce::jmin (c, 1);
-                float x = (dry.getSample (src, i) + crush.getSample (src, i) + space.getSample (src, i)) * g;
-                if (chans == 1) x = 0.5f * ((dry.getSample (0, i) + crush.getSample (0, i) + space.getSample (0, i))
-                                          + (dry.getSample (1, i) + crush.getSample (1, i) + space.getSample (1, i))) * g;
+                float x = dry.getSample (src, i) * g;
+                if (chans == 1) x = 0.5f * (dry.getSample (0, i) + dry.getSample (1, i)) * g;
                 const float ax = std::abs (x);
                 if (ax > 0.95f) x = std::copysign (0.95f + 0.05f * std::tanh ((ax - 0.95f) / 0.05f), x);
                 out.setSample (c, done + i, x);
