@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.5.1
+
+- **Key chops you can see:** in Zones the loop editor draws each key's chop as a coloured block with its Mac key on top. Drag an edge to move it, click the letter to hear it. Other slices are drawn faint.
+- **6 chops** (one per key) and **Chop every** 1/16 to 2 bars in the loop editor.
+- **Per-key settings** like Serato Sample's cue points: click a key in the Keyboard tab for Volume, Pitch, Attack, Release and Filter.
+- **Mono** keys (a new key cuts off the last) and **Melody** mode (one chop played at a different pitch on every key).
+- Clicking a key now plays its whole chop.
+- Fixed: switches like Drum and Scale could fail to come back exactly when a host restores the plugin's state.
+
+- **Chop length** in the Keyboard tab: 1 to 4 slices, To next key (the default) or To end of loop. Keys used to play only their own slice, which is very short on loops with many slices.
+- **Delete step** (Delete or Backspace key, or the step menu): the rest slide left and the beat gets one step shorter.
+- **Remove empty steps** (step menu or Rnd / Clear): takes out every off step and closes the gaps. The shorter beat is saved with the project, can be undone, and drags to your DAW as is.
+
 ## 1.5.0
 
 - **Per-step gate and volume** in the step panel: how long each step rings, and −24 to +12 dB for ghost notes and accents.

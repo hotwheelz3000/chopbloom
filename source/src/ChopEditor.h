@@ -80,6 +80,7 @@ private:
     float xOf (int sample, int length) const;
     int sampleAt (float x, int length) const;
     int markerNear (float x) const;
+    bool isKeyEdge (int marker) const; // Zones: a marker where a key's chop starts or ends
     ChopBloomProcessor& proc;
     std::vector<float> peaks;
     const void* peaksFor = nullptr;
@@ -151,7 +152,9 @@ public:
     static juce::String macKey (int note); // FL typing keyboard, Q = C5
     int litNote = -1;
     int assignNote = -1; // Zones: the key waiting for a slice
+    int selectedNote = -1; // Zones: the key whose settings show under the keyboard
     std::function<void (int)> onAssignChanged;
+    std::function<void (int)> onSelected;
 private:
     int noteOf (int index) const;
     int numKeys() const;
@@ -282,7 +285,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modeAtt, gridAtt;
     juce::Slider sens, count;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sensAtt, countAtt;
-    juce::TextButton keyBtn { "KEY MATCH" }, drumBtn { "Drum" }, scaleBtn { "SCALE" };
+    juce::TextButton keyBtn { "KEY MATCH" }, drumBtn { "Drum" }, scaleBtn { "SCALE" }, sixBtn { "6 chops" }, everyBtn { "Chop every" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> keyAtt, drumAtt, scaleAtt;
 
     // bottom tabs
@@ -304,10 +307,15 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> crushFxAmtAtt, spaceFxAmtAtt, masterFxAmtAtt;
 
     // keyboard tab
-    juce::ComboBox layoutBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> layoutAtt;
-    juce::TextButton resetKeysBtn { "Reset keys" };
-    juce::Label keyHint;
+    juce::ComboBox layoutBox, chopBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> layoutAtt, chopAtt;
+    juce::TextButton resetKeysBtn { "Reset keys" }, monoBtn { "Mono" }, melodyBtn { "Melody" }, keyFxReset { "Reset key" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAtt;
+    juce::Label keyHint, keyFxLabel;
+    juce::Slider keyVol, keyPitch, keyAtk, keyRel, keyFilt;
+    void refreshKeyFx();
+    void commitKeyFx();
+    bool keyFxSelected (int& slot, int& key) const;
 
     // colours
     juce::TextButton colourBtn { "Colors" };

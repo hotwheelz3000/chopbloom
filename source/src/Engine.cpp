@@ -65,6 +65,24 @@ int LoopSet::noteFor (int loop, int slice, int layout) const
     return -1;
 }
 
+int LoopSet::chopEnd (int loop, int slice, int layout, int chopLength) const
+{
+    if (loop < 0 || loop >= maxLoops || ! loops[(size_t) loop]) return slice + 1;
+    const auto& l = *loops[(size_t) loop];
+    const int n = l.numSlices();
+    if (chopLength >= 0 && chopLength <= 3) return juce::jmin (n, slice + chopLength + 1);
+    if (chopLength >= 5) return n;
+    // to the next key: the nearest slice after this one that another key starts on
+    if (layout != layoutZones) return juce::jmin (n, slice + 1);
+    int end = n;
+    for (int k = 0; k < zoneKeys; ++k)
+    {
+        const int s = l.keySlice (k);
+        if (s > slice && s < end) end = s;
+    }
+    return end;
+}
+
 int LoopSet::globalIndex (int loop, int slice) const
 {
     int n = 0;
@@ -444,10 +462,10 @@ void Engine::scaleCache (int key)
     cachedKey = key;
 }
 
-void Engine::audition (int loop, int slice) { auditionLoop = loop; auditionSlice = slice; }
+void Engine::audition (int loop, int slice, int endSlice) { auditionLoop = loop; auditionSlice = slice; auditionEnd = endSlice; }
 
 void Engine::startVoice (int loop, int slice, int offset, double semis, bool reverse, int bus, float gain,
-                         int lengthLimit, float fade, bool seq, int note, float fadeIn)
+                         int lengthLimit, float fade, bool seq, int note, float fadeIn, int endSlice, const KeyFx* fx)
 {
     juce::ignoreUnused (offset);
     if (! loops || loop < 0 || loop >= maxLoops) return;
@@ -467,7 +485,8 @@ void Engine::startVoice (int loop, int slice, int offset, double semis, bool rev
     v->loop = loop;
     const int lead = seq && slice < (int) l->leads.size() ? (int) (l->leads[(size_t) slice] * prm.tight) : 0;
     v->start = juce::jlimit (0, l->playLength() - 2, l->toPlay (l->sliceStart (slice) + lead));
-    v->end = juce::jlimit (v->start + 2, l->playLength(), l->toPlay (l->sliceEnd (slice)));
+    const int endAt = endSlice > slice + 1 ? (endSlice >= l->numSlices() ? l->length() : l->sliceStart (endSlice)) : l->sliceEnd (slice);
+    v->end = juce::jlimit (v->start + 2, l->playLength(), l->toPlay (endAt));
     v->rate = std::pow (2.0, semis / 12.0) * l->sourceRate / sr;
     v->reverse = reverse;
     v->pos = reverse ? (double) (v->end - 1) : (double) v->start;
@@ -481,6 +500,17 @@ void Engine::startVoice (int loop, int slice, int offset, double semis, bool rev
     v->fadeIn = juce::jmax (1, juce::jmin (v->fadeIn, v->length));
     v->fadeOut = juce::jmax (juce::jmin (v->length / 2, (int) (sr * 0.0015)), (int) (fade * v->length));
     v->fadeOut = juce::jmax (1, juce::jmin (v->fadeOut, v->length));
+    v->keyRelease = juce::jmax (8, (int) (sr * 0.01));
+    if (fx != nullptr)
+    {
+        v->fadeIn = juce::jlimit (1, v->length, juce::jmax (v->fadeIn, (int) (juce::jlimit (0.0f, 1.0f, fx->attack) * 0.5 * sr)));
+        v->keyRelease = juce::jmax (v->keyRelease, (int) (juce::jlimit (0.0f, 1.0f, fx->release) * 2.0 * sr));
+        if (fx->filter < 0.999f)
+        {
+            const double fc = 150.0 * std::pow (130.0, (double) juce::jlimit (0.0f, 1.0f, fx->filter));
+            v->lpA = (float) (1.0 - std::exp (-2.0 * kPi * juce::jmin (fc, sr * 0.45) / sr));
+        }
+    }
     lastLoop = loop;
 }
 
@@ -536,8 +566,10 @@ void Engine::renderVoices (int from, int to)
                 return ((c3 * f + c2) * f + c1) * f + y0;
             };
             const float g = env * v.gain;
-            outL[i] += cubic (inL) * g;
-            outR[i] += cubic (inR) * g;
+            float sl = cubic (inL), sr2 = cubic (inR);
+            if (v.lpA < 1.0f) { v.lpL += v.lpA * (sl - v.lpL); v.lpR += v.lpA * (sr2 - v.lpR); sl = v.lpL; sr2 = v.lpR; }
+            outL[i] += sl * g;
+            outR[i] += sr2 * g;
             v.pos += v.reverse ? -v.rate : v.rate;
             ++v.played;
             if (v.release >= 0) ++v.release;
@@ -665,7 +697,7 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
 
         if (auditionLoop >= 0)
         {
-            startVoice (auditionLoop, auditionSlice, 0, 0, false, 0, 0.9f, 1 << 30, 0, false, -2);
+            startVoice (auditionLoop, auditionSlice, 0, 0, false, 0, 0.9f, 1 << 30, 0, false, -2, 0, auditionEnd);
             auditionLoop = -1;
         }
 
@@ -705,17 +737,31 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
             }
             else if (ev.kind == 1)
             {
+                // Melody mode: every key plays one chop, pitched from where that key sits
+                const bool melody = prm.melodyNote >= 0;
+                const int source = melody ? prm.melodyNote : ev.note;
                 int l = 0, sl = 0;
-                if (loops && loops->mapNote (ev.note, prm.keyLayout, l, sl))
+                if (loops && loops->mapNote (source, prm.keyLayout, l, sl))
                 {
-                    for (auto& v : voices) if (v.active && v.note == ev.note && v.release < 0) { v.release = 0; v.releaseLen = (int) (sr * 0.003); }
-                    startVoice (l, sl, pos, 0, false, 0, 0.3f + 0.7f * ev.vel, 1 << 30, 0, false, ev.note);
+                    const KeyFx* fx = nullptr;
+                    if (prm.keyLayout == layoutZones && loops->loops[(size_t) l])
+                    {
+                        const int k = source - zoneStart[l];
+                        if (k >= 0 && k < zoneKeys) fx = &loops->loops[(size_t) l]->keyFx[(size_t) k];
+                    }
+                    for (auto& v : voices)
+                        if (v.active && v.release < 0 && ! v.seq && v.note >= 0 && (v.note == ev.note || prm.monoKeys))
+                        { v.release = 0; v.releaseLen = juce::jmax (8, (int) (sr * 0.004)); }
+                    const double semis = (melody ? juce::jlimit (-24, 24, ev.note - prm.melodyNote) : 0) + (fx ? fx->pitch : 0);
+                    const float gain = (0.3f + 0.7f * ev.vel) * (fx ? juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, fx->gainDb)) : 1.0f);
+                    startVoice (l, sl, pos, semis, false, 0, gain, 1 << 30, 0, false, ev.note, 0,
+                                loops->chopEnd (l, sl, prm.keyLayout, prm.chopLength), fx);
                 }
             }
             else
             {
                 for (auto& v : voices)
-                    if (v.active && v.note == ev.note && v.release < 0) { v.release = 0; v.releaseLen = juce::jmax (8, (int) (sr * 0.01)); }
+                    if (v.active && v.note == ev.note && v.release < 0) { v.release = 0; v.releaseLen = v.keyRelease > 0 ? v.keyRelease : juce::jmax (8, (int) (sr * 0.01)); }
             }
         }
         renderVoices (pos, n);

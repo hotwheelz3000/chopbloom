@@ -36,6 +36,8 @@ namespace CbID
     static constexpr const char* volume    = "volume";
     static constexpr const char* bpm       = "bpm";
     static constexpr const char* play      = "play";
+    static constexpr const char* chopLength= "chopLength"; // how long a key's chop plays
+    static constexpr const char* monoKeys  = "monoKeys";   // a new key cuts off the last one
     static constexpr const char* sliceDrum = "sliceDrum"; // Transient / Loudness tuned for drum hits
     static constexpr const char* scaleLock = "scaleLock"; // Rnd Pitch stays in the song key
     static constexpr const char* crushFx   = "crushFx";
@@ -97,7 +99,11 @@ public:
     juce::String sliceNotice;                // set when a slicing change skipped edited loops
     std::atomic<int> sliceNoticeVersion { 0 };
     void splitSlice (int slot, int slice);
-    void audition (int loop, int slice);
+    void audition (int loop, int slice, int endSlice = -1); // endSlice: hear a whole key chop
+    void sixEvenChops (int slot);            // Zones: 6 equal chops, one per key
+    void chopEvery (int slot, double beats); // markers every so many beats of the loop
+    void setKeyFx (int slot, int key, const cb::KeyFx&);
+    std::atomic<int> melodyNote { -1 };      // Melody mode source key, -1 = off
     juce::AudioFormatManager formats;
 
     // ---------------- pattern (message thread)
@@ -105,7 +111,11 @@ public:
     void setPattern (const cb::Pattern&);
     void setStep (int index, const cb::Step&);
     void moveStep (int from, int to, bool copy); // drag in the sequence: move shifts the steps between, copy overwrites
-    void shiftPattern (int dir);                 // slide the whole beat one step (-1 left, +1 right), wrapping round
+    void shiftPattern (int dir);
+    void deleteStep (int index);                 // the steps after slide left, the beat gets one step shorter
+    void removeEmptySteps();                     // takes out every off step and closes the gaps
+    void setListLength (int choice);             // pick a length from the list (drops a custom length)
+    int stepCount() const { return currentParams().length; }                 // slide the whole beat one step (-1 left, +1 right), wrapping round
 
     enum RandomWhat { rndAll = 0, rndRhythm, rndSlices, rndSamples, rndPitch, rndRatchets };
     enum ClearWhat { clrPitch = 0, clrRatchets, clrFades, clrBuses, clrReverse, clrAllOn };
@@ -213,16 +223,20 @@ private:
     std::vector<cb::Pattern> undoStack, redoStack;
     juce::uint32 lastUndoPush = 0;
     float lastPitch = 0;
+public:
     cb::Params currentParams() const;
+private:
 
     std::shared_ptr<const cb::LoopSet> loopSet;
     std::vector<std::shared_ptr<const cb::LoopSet>> graveyard;
     cb::Pattern pattern;
     juce::SpinLock patternLock;
+    std::atomic<int> customLength { 0 }; // copy of pattern.length, readable from any thread
     int audioPatternVersion = -1;
     cb::Engine engine;
     juce::AbstractFifo auditionFifo { 32 };
-    std::array<std::pair<int, int>, 32> auditionQueue {};
+    struct Audition { int loop = 0, slice = 0, end = -1; };
+    std::array<Audition, 32> auditionQueue {};
     std::atomic<int> ignoreSliceChanges { 0 };
     std::atomic<bool> keyChanged { false }, sliceChanged { false };
     int currentProgram = 0;

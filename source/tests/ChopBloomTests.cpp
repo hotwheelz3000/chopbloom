@@ -832,6 +832,107 @@ int main (int argc, char** argv)
         shareFile.deleteFile();
     }
 
+    { // 21
+        std::cout << "[21] Serato-style key features\n";
+        ChopBloomProcessor p;
+        loadTestLoops (p, { 4 });
+        p.prepareToPlay (48000, 512);
+        p.waitForRenders (10000);
+        setParam (p, CbID::keyLayout, 1);
+        setParam (p, CbID::play, 0);
+        p.chopEvery (0, 1.0);
+        CHECK (p.getLoops()->loops[0]->numSlices() == p.getLoops()->loops[0]->beats, "chop every 1/4 gives one slice per beat");
+        p.sixEvenChops (0);
+        CHECK (p.getLoops()->loops[0]->numSlices() == 6 && p.getLoops()->loops[0]->keySlice (5) == 5, "6 even chops: one per key");
+        auto keyRms = [&] (int note, int noteOffAt = 24000) {
+            juce::AudioBuffer<float> b (2, 48000); b.clear();
+            juce::MidiBuffer m;
+            m.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 100), 0);
+            m.addEvent (juce::MidiMessage::noteOff (1, note), noteOffAt);
+            run (p, b, 512, &m);
+            juce::AudioBuffer<float> silence (2, 48000); silence.clear(); run (p, silence, 512); // let it ring out
+            return b.getRMSLevel (0, 0, b.getNumSamples());
+        };
+        const float plain = keyRms (60);
+        CHECK (plain > 0.001f, "key Q plays");
+        cb::KeyFx quiet; quiet.gainDb = -24;
+        p.setKeyFx (0, 0, quiet);
+        CHECK (keyRms (60) < plain * 0.12f, "a key's volume works");
+        cb::KeyFx dark; dark.filter = 0.0f;
+        p.setKeyFx (0, 0, dark);
+        CHECK (keyRms (60) < plain * 0.9f, "a key's filter takes level away");
+        cb::KeyFx slow; slow.attack = 1.0f;
+        p.setKeyFx (0, 0, slow);
+        CHECK (keyRms (60) < plain, "a slow attack is quieter at the start");
+        p.setKeyFx (0, 0, {});
+        {
+            cb::KeyFx f; f.gainDb = -6; f.pitch = 3; f.attack = 0.2f; f.release = 0.5f; f.filter = 0.7f;
+            p.setKeyFx (0, 2, f);
+            ChopBloomProcessor q;
+            q.restoreState (p.captureState (true), true);
+            const auto& g = q.getLoops()->loops[0]->keyFx[2];
+            CHECK (std::abs (g.gainDb + 6) < 0.01f && g.pitch == 3 && std::abs (g.filter - 0.7f) < 0.01f, "key settings are saved");
+            p.setKeyFx (0, 2, {});
+        }
+        // melody: every key plays Q's chop, so two keys give the same chop at different pitches
+        p.melodyNote = 60;
+        const float m1 = keyRms (62), m2 = keyRms (66);
+        CHECK (m1 > 0.001f && m2 > 0.001f, "melody mode plays on other keys");
+        p.melodyNote = -1;
+        // mono: a second key cuts off the first
+        setParam (p, CbID::monoKeys, 1);
+        {
+            juce::AudioBuffer<float> b (2, 48000); b.clear();
+            juce::MidiBuffer m;
+            m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+            m.addEvent (juce::MidiMessage::noteOn (1, 61, (juce::uint8) 100), 4800);
+            run (p, b, 512, &m);
+            CHECK (allFinite (b), "mono stays finite");
+        }
+        setParam (p, CbID::monoKeys, 0);
+    }
+
+    { // 20
+        std::cout << "[20] chop length and deleting steps\n";
+        ChopBloomProcessor p;
+        loadTestLoops (p, { 0 });
+        setParam (p, CbID::sliceMode, 3); setParam (p, CbID::count, 24); p.reslice();
+        const auto loops = p.getLoops();
+        const auto& l = *loops->loops[0];
+        CHECK (l.numSlices() == 24, "24 equal slices");
+        const int s0 = l.keySlice (0), s1 = l.keySlice (1);
+        CHECK (loops->chopEnd (0, s0, cb::layoutZones, 0) == s0 + 1, "1 slice stops at the next slice");
+        CHECK (loops->chopEnd (0, s0, cb::layoutZones, 2) == s0 + 3, "3 slices");
+        CHECK (loops->chopEnd (0, s0, cb::layoutZones, 4) == s1, "to next key stops where the next key starts");
+        CHECK (loops->chopEnd (0, l.keySlice (5), cb::layoutZones, 4) == 24, "the last key plays to the end");
+        CHECK (loops->chopEnd (0, 3, cb::layoutZones, 5) == 24, "to end of loop");
+        CHECK (loops->chopEnd (0, 3, cb::layoutClassic, 4) == 4, "Classic: to next key is one slice");
+        CHECK (ChopBloomProcessor().currentParams().chopLength == 4, "To next key by default");
+
+        setParam (p, CbID::length, 1);
+        auto pat = p.getPattern();
+        for (int i = 0; i < 16; ++i) { pat.steps[(size_t) i] = {}; pat.steps[(size_t) i].pitch = i - 6; pat.steps[(size_t) i].on = i % 2 == 0; }
+        p.setPattern (pat);
+        p.deleteStep (2);
+        CHECK (p.stepCount() == 15 && p.getPattern().steps[2].pitch == -3, "delete step slides the rest left and shortens the beat");
+        CHECK (p.undo() && p.stepCount() == 16 && p.getPattern().steps[2].pitch == -4, "undo brings the step and the length back");
+        p.removeEmptySteps();
+        CHECK (p.stepCount() == 8 && p.getPattern().steps[1].pitch == -4 && p.getPattern().steps[7].pitch == 8, "remove empty steps keeps only the on steps");
+        {
+            ChopBloomProcessor q;
+            q.restoreState (p.captureState (true), true);
+            CHECK (q.stepCount() == 8, "the shorter beat is saved");
+        }
+        {
+            juce::String problem;
+            auto f = p.renderToFile (2, problem);
+            CHECK (f.existsAsFile(), "an 8-step custom beat renders");
+            f.deleteFile();
+        }
+        p.setListLength (2);
+        CHECK (p.stepCount() == 32, "picking from the list drops the custom length");
+    }
+
     { // 19
         std::cout << "[19] 1.5.0 additions\n";
         juce::AudioFormatManager fm; fm.registerBasicFormats();

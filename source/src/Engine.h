@@ -19,6 +19,17 @@ constexpr double kPi = 3.14159265358979323846;
 
 enum SliceMode { transient = 0, rms, grid, count, oneShot };
 
+// per-key settings in the Zones layout, like Serato Sample's cue point settings
+struct KeyFx
+{
+    float gainDb = 0;  // -24..+12
+    int pitch = 0;     // semitones -24..24
+    float attack = 0;  // 0..1 -> 0..500 ms
+    float release = 0; // 0..1 -> 10 ms..2 s after the key is let go
+    float filter = 1;  // 1 = open, lower = darker (low-pass)
+    bool isNeutral() const { return gainDb == 0 && pitch == 0 && attack == 0 && release == 0 && filter >= 1; }
+};
+
 struct Loop
 {
     std::shared_ptr<const juce::AudioBuffer<float>> original; // as loaded, always 2 channels
@@ -33,6 +44,7 @@ struct Loop
     bool minor = false;
     int keyOverride = -1;  // -1 = use the detected key, 0..11 major, 12..23 minor
     std::array<int, zoneKeys> keySlices { -1, -1, -1, -1, -1, -1 }; // Zones layout: -1 = pick automatically
+    std::array<KeyFx, zoneKeys> keyFx {};
     int userShift = 0;     // semitones the user added
     float keyShift = 0;    // semitones Key Match added
     bool stretch = true;   // follow the DAW tempo
@@ -79,6 +91,8 @@ struct LoopSet
     // the first note that plays this slice, or -1 when no key does
     int noteFor (int loop, int slice, int layout) const;
     int globalIndex (int loop, int slice) const;
+    // where a key's chop stops (exclusive slice index) for a Chop length setting
+    int chopEnd (int loop, int slice, int layout, int chopLength) const;
 };
 
 struct Step
@@ -98,6 +112,7 @@ struct Pattern
 {
     std::array<Step, maxSteps> steps;
     juce::uint32 seed = 1;
+    int length = 0; // 0 = the step count picked in the list; set when steps are deleted
 };
 
 struct Params
@@ -112,6 +127,9 @@ struct Params
     float bpm = 120;
     bool play = false;
     int keyLayout = layoutZones;
+    bool monoKeys = false;  // a new key cuts off the last one
+    int melodyNote = -1;    // Melody mode: every key plays this key's chop, pitched (-1 = off)
+    int chopLength = 4; // keys: 0..3 = 1..4 slices, 4 = to the next key, 5 = to the end of the loop
     bool scaleLock = false; // random pitch stays in the song key
     int songKey = -1;       // 0..11 major, 12..23 minor, -1 none
     int crushFx = 0, spaceFx = 0, masterFx = 0;
@@ -146,7 +164,7 @@ public:
     void setParams (const Params& p) { prm = p; }
 
     void process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& midi, const TimeInfo& time);
-    void audition (int loop, int slice);
+    void audition (int loop, int slice, int endSlice = -1);
 
     // read by the UI
     int currentStep = -1;
@@ -165,10 +183,13 @@ private:
         double pos = 0, rate = 1;
         float gain = 1;
         int length = 0, played = 0, fadeIn = 32, fadeOut = 64, release = -1, releaseLen = 128;
+        int keyRelease = 0;                 // samples of release when the key is let go
+        float lpA = 1.0f, lpL = 0, lpR = 0; // per-key low-pass (1 = off)
     };
 
     void startVoice (int loop, int slice, int offset, double semis, bool reverse, int bus, float gain,
-                     int lengthLimit, float fade, bool seq, int note, float fadeIn = 0);
+                     int lengthLimit, float fade, bool seq, int note, float fadeIn = 0, int endSlice = -1,
+                     const KeyFx* fx = nullptr);
     void chokeSequencer (int offset);
     void runSequencer (int numSamples, const TimeInfo& t);
     void renderVoices (int from, int to);
@@ -186,7 +207,7 @@ private:
     std::vector<Pending> pending;
     double internalPpq = 0;
     bool wasPlaying = false;
-    int auditionLoop = -1, auditionSlice = -1;
+    int auditionLoop = -1, auditionSlice = -1, auditionEnd = -1;
 
     // Crush bus
     float holdL = 0, holdR = 0, lpL = 0, lpR = 0;
