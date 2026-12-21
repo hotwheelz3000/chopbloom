@@ -8,7 +8,16 @@ A sample slicer instrument for macOS (AU, VST3 and a desktop app) by Hotwheelz A
 
 ## Simple and Advanced views
 
-ChopBloom opens in the **Simple** view, laid out like Serato Sample: your loops as orbs on the left (click one to chop it), an overview of the whole loop with a box for the part you're zoomed into, a big waveform with each chop in its own colour and its key on a tab, and **6 pads** (Q 2 W 3 E R for sample 1) in the same colours. Click a pad to hear it and edit it on the right: Volume, Pitch, Attack, Release, Filter and Reverse. The tools above the pads: **Auto chop** (cut at the hits), **6 chops**, **Chop every**, **Chop length**, **Melody**, **Mono** and zoom. **Advanced** (bottom bar) shows everything else: the sequence, keyboard and effects tabs, presets, Save and Share. Both views share the same settings, and the project remembers which one you used.
+ChopBloom opens in the **Simple** view, which works like Serato Sample:
+
+- **Orbs** on the left: click one to work on that sample. Its name, key and BPM show at the top.
+- **Waveform:** the overview strip shows the whole sample (click to jump); the main waveform shows the cues. Click or drag to move the **playhead**, **Play** plays the sample from there. **Freeze** keeps the view still while you edit (pads only select). **Grid** shows the beat grid: drag to line it up, set the BPM (- / + / 1/2 / 2x), turn on **Click** to hear it, then **Save** or **Cancel**. Zoom with - / + / Fit, a pinch or Cmd + scroll.
+- **16 pads** (2 rows of 8, pad 1 bottom left), played by FL's typing keys Z S X D C V G B H N J M Q 2 W 3 (C4 to D#5). Click an empty pad to set a cue at the playhead; click a set pad to play it. Shift-click or **Select all** to pick several.
+- **Cues:** drag a cue's top flag to move it, its bottom flag to set where it ends (otherwise it plays to the end of the sample).
+- **Pad settings:** Volume, Pitch, Attack, Release, Filter, Reverse, **Favorite** (Autoset leaves it alone) and Delete.
+- **Pad tools:** **Hold / Trigger**, **Mono**, **Velocity**, **Quantize** (cues snap to 1/8 beat), **Keyboard** (the selected cue across all keys), **Pitch 'n Time** and **Autoset** (Find samples, Find drums, Slice, Random). A newly loaded sample gets its pads filled automatically.
+
+**Advanced** (bottom bar) is the full ChopBloom: orbs with the sequence, keyboard (Zones / Classic) and effects tabs, presets, Save and Share. Both views share the same settings; projects made before 1.6 open in Advanced.
 
 ![ChopBloom Advanced view](docs/ChopBloom_UI.png)
 

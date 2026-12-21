@@ -25,6 +25,7 @@ struct Theme
 
 juce::Colour loopColour (int loop);
 juce::Colour keyColour (int loop, int key);
+juce::Colour padColour (int pad);
 // colours worked out from the theme, so every theme reads well
 float contrastRatio (juce::Colour a, juce::Colour b);   // WCAG contrast, 1..21
 juce::Colour inkOn (juce::Colour surface);              // main text on a surface (at least 4.5:1)
@@ -82,6 +83,13 @@ public:
     double getViewStart() const { return viewStart; }
     double getViewSpan() const { return viewSpan; }
     std::function<void()> onViewChanged;
+    // Simple view (Serato-style): cues, playhead, grid
+    int selectedCue = 0;
+    int playhead = 0;          // sample of the original file
+    bool gridEdit = false, frozen = false;
+    std::function<void (int)> onPlayheadMoved;
+    std::function<void (int)> onCueSelected;
+    void followPlayhead (int sample); // keeps the playhead in view (unless Freeze is on)
     bool isZoomed() const { return viewSpan < 0.999; }
     int highlightSlice = -1, highlightStep = 0;
     std::function<void (int)> onSliceClicked;
@@ -91,6 +99,9 @@ private:
     int sampleAt (float x, int length) const;
     int markerNear (float x) const;
     bool isKeyEdge (int marker) const; // Zones: a marker where a key's chop starts or ends
+    void paintCues (juce::Graphics&, juce::Rectangle<float> r, int len);
+    bool cueMouseDown (const juce::MouseEvent&);
+    int cueDrag = -1, cueWhat = 0, gridDragFrom = 0, gridOffsetFrom = 0;
     struct Chop { int slice, note, start, end, key; };
     std::vector<Chop> keyChops (const std::vector<int>& markers) const; // what each key plays
     ChopBloomProcessor& proc;
@@ -176,9 +187,11 @@ public:
     explicit PadsView (ChopBloomProcessor& p) : proc (p) {}
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent&) override { pressed = -1; repaint(); }
-    int selected = 0;
-    std::function<void (int)> onPad; // key 0..5 of the selected sample
+    void mouseUp (const juce::MouseEvent&) override { if (pressed >= 0 && onPadUp) onPadUp (pressed); pressed = -1; repaint(); }
+    int selected = 0;                       // the pad whose settings show
+    std::array<bool, cb::numCues> picked {}; // Shift-click / Select All: settings change on all of them
+    std::function<void (int, bool)> onPad;  // pad 0..15, shift held
+    std::function<void (int)> onPadUp;
 private:
     juce::Rectangle<float> padBounds (int k) const;
     ChopBloomProcessor& proc;
@@ -358,13 +371,25 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAtt;
     juce::Label keyHint, keyFxLabel;
     juce::Slider keyVol, keyPitch, keyAtk, keyRel, keyFilt;
-    juce::TextButton keyRev { "Reverse" }, viewBtn { "Advanced" }, autoBtn { "Auto chop" }, useZonesBtn { "Use Zones keys" };
+    juce::TextButton keyRev { "Reverse" }, viewBtn { "Advanced" }, autoBtn { "Autoset" }, useZonesBtn { "Use Zones keys" };
+    // Simple view (Serato-style)
+    juce::TextButton srcPlayBtn { "Play" }, freezeBtn { "Freeze" }, gridBtn { "Grid" }, bpmDown { "-" }, bpmUp { "+" },
+                     x2Btn { "2x" }, halfBtn { "1/2" }, metroBtn { "Click" }, gridSave { "Save" }, gridCancel { "Cancel" },
+                     holdBtn { "Hold" }, velBtn { "Velocity" }, quantBtn { "Quantize" }, selAllBtn { "Select all" },
+                     pntBtn { "Pitch 'n Time" }, favBtn { "Favorite" }, delBtn { "Delete" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> holdAtt, velAtt, quantAtt;
+    juce::Label timeLabel, bpmLabel, trackInfo;
+    juce::ComboBox autoModeBox;
+    int gridBackupOffset = 0; double gridBackupBpm = 0;
+    void setGridEdit (bool on, bool keep);
+    void cuePadsChanged();
+    std::vector<int> pickedPads() const;
     OverviewView overview { proc, wave };
     PadsView pads { proc };
     void setSimple (bool on);
     void paintFooter (juce::Graphics&, juce::Colour bg);
     void layoutSimple();
-    void selectPad (int k);
+    void selectPad (int k, bool shift = false);
     void refreshKeyFx();
 public:
     void zoomWaveForTest() { wave.zoomBy (4.0f, wave.getWidth() * 0.3f); }

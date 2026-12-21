@@ -294,7 +294,7 @@ int main (int argc, char** argv)
 
     { // 5
         std::cout << "[5] MIDI keys play slices\n";
-        ChopBloomProcessor p;
+        ChopBloomProcessor p; p.simpleView = false; p.simplePadsOn = false; // the Advanced key layouts
         p.prepareToPlay (fs, 512);
         loadTestLoops (p, { 0 });
         setParam (p, CbID::play, 0);
@@ -832,9 +832,69 @@ int main (int argc, char** argv)
         shareFile.deleteFile();
     }
 
+    { // 22
+        std::cout << "[22] Simple view cues (Serato-style)\n";
+        ChopBloomProcessor p;
+        loadTestLoops (p, { 0 });
+        p.prepareToPlay (48000, 512);
+        p.waitForRenders (10000);
+        setParam (p, CbID::play, 0);
+        int set = 0; for (auto& q : p.getLoops()->loops[0]->cues) set += q.start >= 0;
+        CHECK (set > 0, "loading a sample fills its pads");
+        p.simplePadsOn = true; p.padLoop = 0;
+        auto pad = [&] (int k, int offAt) {
+            juce::AudioBuffer<float> b (2, 24000); b.clear();
+            juce::MidiBuffer m;
+            m.addEvent (juce::MidiMessage::noteOn (1, cb::cueFirstNote + k, (juce::uint8) 100), 0);
+            if (offAt > 0) m.addEvent (juce::MidiMessage::noteOff (1, cb::cueFirstNote + k), offAt);
+            run (p, b, 512, &m);
+            juce::AudioBuffer<float> tail (2, 24000); tail.clear(); run (p, tail, 512);
+            return std::make_pair (b.getRMSLevel (0, 12000, 12000), tail.getRMSLevel (0, 0, 24000));
+        };
+        cb::Cue c; c.start = 0;
+        p.setCue (0, 0, c);
+        const auto held = pad (0, 1000);
+        CHECK (held.first < 0.002f, "Hold: letting go stops the cue");
+        setParam (p, CbID::cueHold, 0);
+        const auto trig = pad (0, 1000);
+        CHECK (trig.first > 0.005f, "Trigger: one tap plays the cue through");
+        setParam (p, CbID::cueHold, 1);
+        c.end = 4800; p.setCue (0, 0, c);
+        CHECK (p.getLoops()->loops[0]->cues[0].end == 4800, "a cue keeps its end point");
+        CHECK (pad (0, 0).first < 0.002f, "a cue stops at its end point");
+        p.setCue (0, 1, {});
+        CHECK (pad (1, 0).first < 1.0e-5f, "an empty pad is silent");
+        // autoset keeps favourites
+        auto fav = p.getLoops()->loops[0]->cues[3]; fav.start = 1234; fav.favorite = true; p.setCue (0, 3, fav);
+        p.autoset (0, ChopBloomProcessor::autoSlice);
+        CHECK (p.getLoops()->loops[0]->cues[3].start == 1234, "Autoset leaves a favourite alone");
+        CHECK (p.getLoops()->loops[0]->cues[0].start == 0 && p.getLoops()->loops[0]->cues[1].start > 0, "Slice spreads the pads");
+        CHECK (p.undo() && p.getLoops()->loops[0]->cues[3].start == 1234, "Autoset can be undone");
+        // quantize and grid
+        p.setGrid (0, 100, 0);
+        const auto& lp = *p.getLoops()->loops[0];
+        const double step = (double) lp.length() / lp.beats / 8.0;
+        const int snapped = p.snapToGrid (0, 100 + (int) (step * 3.4));
+        CHECK (std::abs (snapped - (100 + (int) std::round (step * 3))) <= 1, "Quantize snaps to 1/8 beat from the grid");
+        // source player
+        p.playSource (0, 0);
+        juce::AudioBuffer<float> b (2, 4800); b.clear(); run (p, b, 512);
+        CHECK (p.isSourcePlaying() && b.getMagnitude (0, 4800) > 0.01f, "the source player plays");
+        p.metronomeOn = true;
+        { juce::AudioBuffer<float> m2 (2, 48000); m2.clear(); run (p, m2, 512); CHECK (allFinite (m2), "metronome stays finite"); }
+        p.stopSource();
+        { juce::AudioBuffer<float> s2 (2, 4800); s2.clear(); run (p, s2, 512); }
+        CHECK (! p.isSourcePlaying(), "the source player stops");
+        // saved
+        ChopBloomProcessor q;
+        q.restoreState (p.captureState (true), true);
+        CHECK (q.getLoops()->loops[0]->cues[3].favorite && q.getLoops()->loops[0]->gridOffset == 100, "cues and the grid are saved");
+        CHECK (ChopBloomProcessor().simpleView, "new instances open in Simple");
+    }
+
     { // 21
         std::cout << "[21] Serato-style key features\n";
-        ChopBloomProcessor p;
+        ChopBloomProcessor p; p.simpleView = false; p.simplePadsOn = false; // the Advanced key layouts
         loadTestLoops (p, { 4 });
         p.prepareToPlay (48000, 512);
         p.waitForRenders (10000);
@@ -902,7 +962,7 @@ int main (int argc, char** argv)
             p.setKeyFx (0, 4, r);
             ChopBloomProcessor q;
             q.restoreState (p.captureState (true), true);
-            CHECK (q.getLoops()->loops[0]->keyFx[4].reverse && q.simpleView, "key reverse and the view are saved");
+            CHECK (q.getLoops()->loops[0]->keyFx[4].reverse && q.simpleView == p.simpleView, "key reverse and the view are saved");
             p.setKeyFx (0, 4, {});
         }
         p.melodyNote = 60;
@@ -1117,7 +1177,7 @@ int main (int argc, char** argv)
 
     { // 17
         std::cout << "[17] key layouts (Zones and Classic), choosing key slices, old projects keep Classic, colours\n";
-        ChopBloomProcessor p;
+        ChopBloomProcessor p; p.simpleView = false; p.simplePadsOn = false; // the Advanced key layouts
         p.prepareToPlay (fs, 512);
         p.setCurrentProgram (0);
         loadTestLoops (p, { 0, 4, 6, 8 });

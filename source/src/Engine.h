@@ -31,6 +31,16 @@ struct KeyFx
     bool isNeutral() const { return gainDb == 0 && pitch == 0 && attack == 0 && release == 0 && filter >= 1 && ! reverse; }
 };
 
+// Simple view: a Serato-style cue on one of 16 pads
+struct Cue
+{
+    int start = -1;        // sample in the original file, -1 = empty pad
+    int end = -1;          // -1 = plays to the end of the file
+    bool favorite = false; // Autoset leaves it alone
+    KeyFx fx;
+};
+constexpr int numCues = 16, cueFirstNote = 48; // C4 (Z on FL's typing keyboard) .. D#5 (3)
+
 struct Loop
 {
     std::shared_ptr<const juce::AudioBuffer<float>> original; // as loaded, always 2 channels
@@ -46,6 +56,8 @@ struct Loop
     int keyOverride = -1;  // -1 = use the detected key, 0..11 major, 12..23 minor
     std::array<int, zoneKeys> keySlices { -1, -1, -1, -1, -1, -1 }; // Zones layout: -1 = pick automatically
     std::array<KeyFx, zoneKeys> keyFx {};
+    std::array<Cue, numCues> cues {};
+    int gridOffset = 0; // Grid edit: where beat 1 sits, in samples of the original file
     int userShift = 0;     // semitones the user added
     float keyShift = 0;    // semitones Key Match added
     bool stretch = true;   // follow the DAW tempo
@@ -129,6 +141,11 @@ struct Params
     bool play = false;
     int keyLayout = layoutZones;
     bool monoKeys = false;  // a new key cuts off the last one
+    bool simplePads = false; // Simple view: keys play the selected loop's 16 cues
+    int padLoop = 0;
+    bool cueHold = true;     // Hold: a cue plays while its key is down; Trigger: one tap plays it through
+    bool velocity = true;
+    bool metronome = false;  // Grid edit: clicks on the beat while the source plays
     int melodyNote = -1;    // Melody mode: every key plays this key's chop, pitched (-1 = off)
     int chopLength = 4; // keys: 0..3 = 1..4 slices, 4 = to the next key, 5 = to the end of the loop
     bool scaleLock = false; // random pitch stays in the song key
@@ -190,7 +207,15 @@ private:
 
     void startVoice (int loop, int slice, int offset, double semis, bool reverse, int bus, float gain,
                      int lengthLimit, float fade, bool seq, int note, float fadeIn = 0, int endSlice = -1,
-                     const KeyFx* fx = nullptr);
+                     const KeyFx* fx = nullptr, int rangeStart = -1, int rangeEnd = -1);
+public:
+    void playSource (int loop, int fromSample); // the source player: plays the loop from a point to its end
+    void stopSource();
+    float sourcePos = -1; // 0..1 of the playing source, -1 = stopped
+private:
+    int sourceCmdLoop = -1, sourceCmdFrom = 0;
+    bool sourceStopCmd = false;
+    double clickPhase = 0; int clickLeft = 0; bool accentClick = false;
     void chokeSequencer (int offset);
     void runSequencer (int numSamples, const TimeInfo& t);
     void renderVoices (int from, int to);

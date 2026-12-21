@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0
+
+- **The Simple view now works like Serato Sample:** 16 cue pads per sample played from Z to 3 on FL's typing keyboard, cues with draggable start and end flags, a playhead with Play/Pause, Hold / Trigger, Mono, Velocity, Quantize (1/8 beat), Keyboard mode, Pitch 'n Time, Autoset (Find samples, Find drums, Slice, Random) with Favorites, Select all, per-pad Volume, Pitch, Attack, Release, Filter, Reverse and Delete.
+- **Freeze** and **Grid edit** (drag the beat grid, BPM - / + / 1/2 / 2x, metronome, Save / Cancel).
+- Track name, key and BPM in the top bar; the tempo box shows again.
+- RANDOMIZE, presets and Colors are in Advanced. Projects made before 1.6 open in Advanced with their keys as they were.
+
 ## 1.6.0
 
 - **Simple view** (the new default), laid out like Serato Sample: orbs to pick a loop, an overview strip, a big zoomable waveform with coloured chops, 6 big pads per sample, and the selected pad's Volume, Pitch, Attack, Release, Filter and Reverse. Tools: Auto chop, 6 chops, Chop every, Chop length, Melody, Mono, zoom.

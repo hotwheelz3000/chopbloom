@@ -38,6 +38,9 @@ namespace CbID
     static constexpr const char* play      = "play";
     static constexpr const char* chopLength= "chopLength"; // how long a key's chop plays
     static constexpr const char* monoKeys  = "monoKeys";   // a new key cuts off the last one
+    static constexpr const char* cueHold   = "cueHold";    // Simple view: Hold (on) or Trigger (off)
+    static constexpr const char* velocity  = "velocity";   // Simple view: key velocity sets the level
+    static constexpr const char* quantize  = "quantize";   // Simple view: new cues snap to 1/8 beat
     static constexpr const char* sliceDrum = "sliceDrum"; // Transient / Loudness tuned for drum hits
     static constexpr const char* scaleLock = "scaleLock"; // Rnd Pitch stays in the song key
     static constexpr const char* crushFx   = "crushFx";
@@ -103,6 +106,22 @@ public:
     void sixEvenChops (int slot);            // Zones: 6 equal chops, one per key
     void chopEvery (int slot, double beats); // markers every so many beats of the loop
     void setKeyFx (int slot, int key, const cb::KeyFx&);
+    // ---- Simple view (Serato-style cues)
+    void setCue (int slot, int pad, const cb::Cue&, const juce::String& undoTag = {});
+    void setCues (int slot, const std::array<cb::Cue, cb::numCues>&);
+    enum AutosetMode { autoHits = 0, autoDrums, autoSlice, autoRandom };
+    void autoset (int slot, int mode);            // fills the pads that aren't favourites
+    void ensureCues (int slot);                   // a loop with no cues yet gets them from Autoset
+    int snapToGrid (int slot, int sample) const;  // Quantize: nearest 1/8 beat on the loop's grid
+    void setGrid (int slot, int offset, double bpm);
+    void playSource (int slot, int fromSample) { srcFrom = fromSample; srcLoop = slot; }
+    void stopSource() { srcStop = true; }
+    bool isSourcePlaying() const { return sourcePosUi.load() >= 0.0f; }
+    std::atomic<float> sourcePosUi { -1.0f };
+    std::atomic<bool> metronomeOn { false };
+    std::atomic<bool> simplePadsOn { true };
+    std::atomic<int> padLoop { 0 };
+    std::atomic<int> padOn { -1 }, padOff { -1 }; // a pad clicked on screen, played like a key
     std::atomic<int> melodyNote { -1 };      // Melody mode source key, -1 = off
     juce::AudioFormatManager formats;
 
@@ -244,6 +263,8 @@ private:
     std::atomic<int> customLength { 0 };
     std::shared_ptr<const juce::AudioBuffer<float>> previewBuffer; // read with atomic_load
     std::atomic<int> previewPos { 0 };
+    std::atomic<int> srcLoop { -1 }, srcFrom { 0 };
+    std::atomic<bool> srcStop { false };
     double lastRenderRate = 44100.0; // copy of pattern.length, readable from any thread
     int audioPatternVersion = -1;
     cb::Engine engine;

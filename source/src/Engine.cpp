@@ -462,10 +462,14 @@ void Engine::scaleCache (int key)
     cachedKey = key;
 }
 
+void Engine::playSource (int loop, int fromSample) { sourceCmdLoop = loop; sourceCmdFrom = fromSample; }
+void Engine::stopSource() { sourceStopCmd = true; }
+
 void Engine::audition (int loop, int slice, int endSlice) { auditionLoop = loop; auditionSlice = slice; auditionEnd = endSlice; }
 
 void Engine::startVoice (int loop, int slice, int offset, double semis, bool reverse, int bus, float gain,
-                         int lengthLimit, float fade, bool seq, int note, float fadeIn, int endSlice, const KeyFx* fx)
+                         int lengthLimit, float fade, bool seq, int note, float fadeIn, int endSlice, const KeyFx* fx,
+                         int rangeStart, int rangeEnd)
 {
     juce::ignoreUnused (offset);
     if (! loops || loop < 0 || loop >= maxLoops) return;
@@ -484,8 +488,9 @@ void Engine::startVoice (int loop, int slice, int offset, double semis, bool rev
     v->audio = l->audio.get();
     v->loop = loop;
     const int lead = seq && slice < (int) l->leads.size() ? (int) (l->leads[(size_t) slice] * prm.tight) : 0;
-    v->start = juce::jlimit (0, l->playLength() - 2, l->toPlay (l->sliceStart (slice) + lead));
-    const int endAt = endSlice > slice + 1 ? (endSlice >= l->numSlices() ? l->length() : l->sliceStart (endSlice)) : l->sliceEnd (slice);
+    v->start = juce::jlimit (0, l->playLength() - 2, l->toPlay (rangeStart >= 0 ? rangeStart : l->sliceStart (slice) + lead));
+    int endAt = endSlice > slice + 1 ? (endSlice >= l->numSlices() ? l->length() : l->sliceStart (endSlice)) : l->sliceEnd (slice);
+    if (rangeStart >= 0) endAt = rangeEnd > rangeStart ? rangeEnd : l->length();
     v->end = juce::jlimit (v->start + 2, l->playLength(), l->toPlay (endAt));
     v->rate = std::pow (2.0, semis / 12.0) * l->sourceRate / sr;
     v->reverse = reverse;
@@ -695,6 +700,17 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
 
         std::sort (evs, evs + numEv, [] (const Ev& x, const Ev& y) { return x.offset < y.offset; });
 
+        if (sourceStopCmd || sourceCmdLoop >= 0)
+        {
+            for (auto& v : voices) if (v.active && v.note == -3 && v.release < 0) { v.release = 0; v.releaseLen = (int) (sr * 0.01); }
+            sourceStopCmd = false;
+        }
+        if (sourceCmdLoop >= 0)
+        {
+            startVoice (sourceCmdLoop, 0, 0, 0, false, 0, 0.9f, 1 << 30, 0, false, -3, 0, -1, nullptr, juce::jmax (0, sourceCmdFrom), -1);
+            sourceCmdLoop = -1;
+            clickPhase = -1;
+        }
         if (auditionLoop >= 0)
         {
             startVoice (auditionLoop, auditionSlice, 0, 0, false, 0, 0.9f, 1 << 30, 0, false, -2, 0, auditionEnd);
@@ -735,6 +751,28 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
                                 0.85f * juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, s.gainDb)),
                                 limit, s.fade, true, -1, s.fadeIn);
             }
+            else if (ev.kind == 1 && prm.simplePads)
+            {
+                // Simple view, like Serato Sample: keys play the selected loop's 16 cues (Keyboard mode: one cue, pitched)
+                const auto* lp = loops && prm.padLoop >= 0 && prm.padLoop < maxLoops ? loops->loops[(size_t) prm.padLoop].get() : nullptr;
+                const bool melody = prm.melodyNote >= 0;
+                const int k = (melody ? prm.melodyNote : ev.note) - cueFirstNote;
+                if (lp && k >= 0 && k < numCues && lp->cues[(size_t) k].start >= 0)
+                {
+                    const auto& cue = lp->cues[(size_t) k];
+                    for (auto& v : voices)
+                        if (v.active && v.release < 0 && ! v.seq && v.note >= 0 && (v.note == ev.note || prm.monoKeys))
+                        { v.release = 0; v.releaseLen = juce::jmax (8, (int) (sr * 0.004)); }
+                    const double semis = (melody ? juce::jlimit (-24, 24, ev.note - 60) : 0) + cue.fx.pitch;
+                    const float gain = (prm.velocity ? 0.3f + 0.7f * ev.vel : 0.9f) * juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, cue.fx.gainDb));
+                    startVoice (prm.padLoop, 0, pos, semis, cue.fx.reverse, 0, gain, 1 << 30, 0, false, ev.note, 0, -1, &cue.fx,
+                                cue.start, cue.end);
+                }
+            }
+            else if (ev.kind == 2 && prm.simplePads && ! prm.cueHold)
+            {
+                // Trigger mode: letting go of the key doesn't stop the cue
+            }
             else if (ev.kind == 1)
             {
                 // Melody mode: every key plays one chop, pitched from where that key sits
@@ -766,6 +804,45 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
         }
         renderVoices (pos, n);
         renderBuses (n);
+        // the source player's position, and the Grid edit metronome
+        {
+            const Voice* src = nullptr;
+            for (auto& v : voices) if (v.active && v.note == -3 && v.release < 0) src = &v;
+            const auto* lp = src && loops ? loops->loops[(size_t) src->loop].get() : nullptr;
+            if (lp && lp->playLength() > 0 && lp->length() > 0)
+            {
+                sourcePos = (float) (src->pos / lp->playLength());
+                if (prm.metronome && lp->beats > 0)
+                {
+                    const double beatLen = (double) lp->length() / lp->beats;       // in original samples
+                    const double perOut = src->rate * lp->length() / lp->playLength(); // original samples per output sample
+                    const double orig1 = src->pos * lp->length() / lp->playLength(); // position after this block
+                    const double orig0 = orig1 - perOut * n;
+                    const double b0 = std::floor ((orig0 - lp->gridOffset) / beatLen), b1 = std::floor ((orig1 - lp->gridOffset) / beatLen);
+                    if (b1 > b0 && clickPhase >= 0)
+                    {
+                        const double at = ((b1 * beatLen + lp->gridOffset) - orig0) / perOut;
+                        clickLeft = (int) (sr * 0.03);
+                        clickPhase = -(double) juce::jlimit (0, n - 1, (int) at); // samples until the click starts
+                        accentClick = ((int) b1 % 4) == 0;
+                    }
+                    else if (clickPhase < 0) clickPhase = 0;
+                }
+            }
+            else sourcePos = -1;
+            if (clickLeft > 0)
+            {
+                const int startAt = clickPhase < 0 ? (int) -clickPhase : 0;
+                const int total = (int) (sr * 0.03);
+                for (int i = startAt; i < n && clickLeft > 0; ++i, --clickLeft)
+                {
+                    const double t = (double) (total - clickLeft) / sr;
+                    const float s = (float) (std::sin (2.0 * kPi * (accentClick ? 1760.0 : 1320.0) * t) * std::exp (-t * 140.0) * 0.35);
+                    dry.addSample (0, i, s); dry.addSample (1, i, s);
+                }
+                clickPhase = 0;
+            }
+        }
         for (int ch = 0; ch < 2; ++ch)
         {
             dry.addFrom (ch, 0, crush, ch, 0, n);
