@@ -376,7 +376,7 @@ private:
     juce::TextButton srcPlayBtn { "Play" }, freezeBtn { "Freeze" }, gridBtn { "Grid" }, bpmDown { "-" }, bpmUp { "+" },
                      x2Btn { "2x" }, halfBtn { "1/2" }, metroBtn { "Click" }, gridSave { "Save" }, gridCancel { "Cancel" },
                      holdBtn { "Hold" }, velBtn { "Velocity" }, quantBtn { "Quantize" }, selAllBtn { "Select all" },
-                     pntBtn { "Pitch 'n Time" }, favBtn { "Favorite" }, delBtn { "Delete" };
+                     pntBtn { "Pitch 'n Time" }, favBtn { "Favorite" }, delBtn { "Delete" }, lenBtn { "Length" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> holdAtt, velAtt, quantAtt;
     juce::Label timeLabel, bpmLabel, trackInfo;
     juce::ComboBox autoModeBox;
@@ -393,6 +393,7 @@ private:
     void refreshKeyFx();
 public:
     void zoomWaveForTest() { wave.zoomBy (4.0f, wave.getWidth() * 0.3f); }
+    void setSimpleForTest (bool on) { setSimple (on); }
 private:
     void commitKeyFx();
     bool keyFxSelected (int& slot, int& key) const;

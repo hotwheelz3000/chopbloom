@@ -697,6 +697,19 @@ void WaveView::paintCues (juce::Graphics& g, juce::Rectangle<float> r, int len)
             g.fillPath (f);
         }
     }
+    // what a pad or key is playing right now: a line moving across the waveform
+    if (proc.uiLoop.load() == proc.selectedSlot && ! proc.isSourcePlaying())
+    {
+        const float pos = proc.uiPos.load();
+        if (pos >= 0.0f && pos <= 1.0f)
+        {
+            const float lx = xOf ((int) (pos * len), len);
+            int playing = -1;
+            for (int k = 0; k < cb::numCues; ++k) if (proc.isNoteHeld (cb::cueFirstNote + k)) playing = k;
+            g.setColour ((playing >= 0 ? padColour (playing) : Colours::white).withAlpha (0.95f));
+            g.fillRect (lx - 1.0f, r.getY() + 20.0f, 2.0f, r.getHeight() - 26.0f);
+        }
+    }
     // playhead
     const float px = xOf (playhead, len);
     g.setColour (Colours::white);
@@ -2289,6 +2302,31 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
         }
         cuePadsChanged();
     };
+    simpleBtn (lenBtn, "Set how long the selected pads play, from their start: a beat length, or to the end of the sample.");
+    lenBtn.onClick = [this] {
+        juce::PopupMenu m;
+        m.addSectionHeader ("PAD LENGTH");
+        const std::pair<int, const char*> opts[] = { { 1, "1/16" }, { 2, "1/8" }, { 4, "1/4" }, { 8, "1/2" }, { 16, "1 bar" }, { 32, "2 bars" } };
+        for (auto& [sixteenths, name] : opts) m.addItem (sixteenths, name);
+        m.addSeparator();
+        m.addItem (100, "To end of sample");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lenBtn), [this] (int r) {
+            auto l = proc.getLoops()->loops[(size_t) juce::jlimit (0, 3, proc.selectedSlot)];
+            if (r <= 0 || ! l) return;
+            const double beatLen = (double) l->length() / juce::jmax (1, l->beats);
+            int done = 0;
+            for (int k : pickedPads())
+            {
+                auto q = l->cues[(size_t) k];
+                if (q.start < 0) continue;
+                q.end = r == 100 ? -1 : juce::jmin (l->length(), q.start + (int) std::round (beatLen * r / 4.0));
+                proc.setCue (proc.selectedSlot, k, q, "len");
+                ++done;
+            }
+            cuePadsChanged();
+            if (done > 0) showMessage (juce::String (done) + (done == 1 ? " pad" : " pads") + " set to " + (r == 100 ? juce::String ("play to the end") : juce::String (r == 16 ? "1 bar" : r == 32 ? "2 bars" : "1/" + juce::String (16 / r))) + ".");
+        });
+    };
     simpleBtn (delBtn, "Delete the cue (and its settings) from the selected pads.");
     delBtn.onClick = [this] { for (int k : pickedPads()) proc.setCue (proc.selectedSlot, k, {}, "del"); cuePadsChanged(); };
     autoModeBox.addItemList ({ "Find samples", "Find drums", "Slice", "Random" }, 1);
@@ -2538,6 +2576,22 @@ void EditorContent::showTab (int t)
 
 void EditorContent::updateVisibility()
 {
+    if (! proc.simpleView)
+    {
+        // the Simple view hides these; the Advanced view always shows them
+        for (juce::Component* c : { (juce::Component*) &tabBtns[0], (juce::Component*) &tabBtns[1], (juce::Component*) &tabBtns[2],
+                                    (juce::Component*) &randomBtn, (juce::Component*) &rndSamples, (juce::Component*) &rndSlices,
+                                    (juce::Component*) &guideBox, (juce::Component*) &keyBox, (juce::Component*) &songKey,
+                                    (juce::Component*) &dragHandle, (juce::Component*) &dragMenu, (juce::Component*) &playBtn,
+                                    (juce::Component*) &pitchKnob, (juce::Component*) &volume, (juce::Component*) &prevPreset,
+                                    (juce::Component*) &presetBtn, (juce::Component*) &nextPreset, (juce::Component*) &filterBox,
+                                    (juce::Component*) &savePreset, (juce::Component*) &shareBtn, (juce::Component*) &undoBtn,
+                                    (juce::Component*) &redoBtn, (juce::Component*) &clearAllBtn, (juce::Component*) &colourBtn,
+                                    (juce::Component*) &viewBtn, (juce::Component*) &message })
+            c->setVisible (true);
+        shownSynced = ! proc.isSynced(); // the tempo box and SYNC come back too
+        updateTempoDisplay();
+    }
     const bool seq = tab == 0;
     for (juce::Component* c : { (juce::Component*) &prevRhythm, (juce::Component*) &nextRhythm, (juce::Component*) &sparkle,
                                 (juce::Component*) &rndClear, (juce::Component*) &lockAll, (juce::Component*) &unlockAll,
@@ -2579,7 +2633,7 @@ void EditorContent::updateVisibility()
                                 (juce::Component*) &gridSave, (juce::Component*) &gridCancel, (juce::Component*) &holdBtn,
                                 (juce::Component*) &velBtn, (juce::Component*) &quantBtn, (juce::Component*) &pntBtn,
                                 (juce::Component*) &autoModeBox, (juce::Component*) &selAllBtn, (juce::Component*) &favBtn,
-                                (juce::Component*) &delBtn, (juce::Component*) &trackInfo })
+                                (juce::Component*) &delBtn, (juce::Component*) &trackInfo, (juce::Component*) &lenBtn })
         c->setVisible (false);
     if (proc.simpleView)
     {
@@ -2602,7 +2656,7 @@ void EditorContent::updateVisibility()
                                     (juce::Component*) &gridSave, (juce::Component*) &gridCancel })
             c->setVisible (wave.gridEdit);
         melodyBtn.setButtonText ("Keyboard");
-        favBtn.setVisible (true); delBtn.setVisible (true);
+        favBtn.setVisible (true); delBtn.setVisible (true); lenBtn.setVisible (true);
         shownSynced = ! proc.isSynced(); // make the tempo box show again
         colourPanel.setVisible (colourWasOpen);
         updateTempoDisplay();
@@ -2889,9 +2943,10 @@ void EditorContent::layoutSimple()
     pads.setBounds (32, 456, 712, 194);
     keyFxLabel.setBounds (756, 452, 392, 22);
     { int y = 478; for (auto* sl : { &keyVol, &keyPitch, &keyAtk, &keyRel, &keyFilt }) { sl->setBounds (756, y, 392, 24); y += 28; } }
-    keyRev.setBounds (756, 622, 126, 26);
-    favBtn.setBounds (886, 622, 126, 26);
-    delBtn.setBounds (1016, 622, 132, 26);
+    keyRev.setBounds (756, 622, 94, 26);
+    lenBtn.setBounds (854, 622, 94, 26);
+    favBtn.setBounds (952, 622, 94, 26);
+    delBtn.setBounds (1050, 622, 98, 26);
     viewBtn.setBounds (776, 676, 66, 32);
 }
 
@@ -3109,6 +3164,7 @@ void EditorContent::tick()
         const auto l = proc.getLoops()->loops[(size_t) juce::jlimit (0, 3, proc.selectedSlot)];
         const float sp = proc.sourcePosUi.load();
         if (l && sp >= 0) { wave.followPlayhead ((int) (sp * l->length())); overview.repaint(); }
+        else { const float up = proc.uiPos.load(); if (std::abs (up - lastPos) > 0.0005f) { lastPos = up; wave.repaint(); overview.repaint(); } }
         srcPlayBtn.setButtonText (sp >= 0 ? "Pause" : "Play");
         if (l)
         {

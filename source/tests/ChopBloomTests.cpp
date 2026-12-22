@@ -1275,6 +1275,15 @@ int main (int argc, char** argv)
             juce::FileOutputStream os (dir.getChildFile ("ChopBloom_Simple.png"));
             os.setPosition (0); os.truncate();
             png.writeImageToStream (img, os);
+            if (auto* ce = dynamic_cast<ChopBloomEditor*> (ed.get()))
+            {
+                ce->getContent().setSimpleForTest (false); // Simple -> Advanced must bring everything back
+                auto img2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                juce::FileOutputStream os2 (dir.getChildFile ("ChopBloom_SimpleToAdvanced.png"));
+                os2.setPosition (0); os2.truncate();
+                png.writeImageToStream (img2, os2);
+                p.simpleView = true;
+            }
         }
         p.simpleView = false; // the rest of the snapshots show the Advanced view
         for (int w : { 1180, 1600, 820 })

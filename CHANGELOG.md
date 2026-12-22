@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.1
+
+- Fixed: going from Simple back to Advanced left the Sequence / Keyboard / Effects tabs, RANDOMIZE, Guide, Key and the bottom bar hidden.
+- Simple: a line moves across the big waveform while a pad or key plays, in the pad's colour.
+- Simple: **Length** for pads (1/16, 1/8, 1/4, 1/2, 1 bar, 2 bars, or to the end), for the selected pads or all of them after Select all.
+
 ## 1.7.0
 
 - **The Simple view now works like Serato Sample:** 16 cue pads per sample played from Z to 3 on FL's typing keyboard, cues with draggable start and end flags, a playhead with Play/Pause, Hold / Trigger, Mono, Velocity, Quantize (1/8 beat), Keyboard mode, Pitch 'n Time, Autoset (Find samples, Find drums, Slice, Random) with Favorites, Select all, per-pad Volume, Pitch, Attack, Release, Filter, Reverse and Delete.

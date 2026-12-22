@@ -14,7 +14,7 @@ ChopBloom opens in the **Simple** view, which works like Serato Sample:
 - **Waveform:** the overview strip shows the whole sample (click to jump); the main waveform shows the cues. Click or drag to move the **playhead**, **Play** plays the sample from there. **Freeze** keeps the view still while you edit (pads only select). **Grid** shows the beat grid: drag to line it up, set the BPM (- / + / 1/2 / 2x), turn on **Click** to hear it, then **Save** or **Cancel**. Zoom with - / + / Fit, a pinch or Cmd + scroll.
 - **16 pads** (2 rows of 8, pad 1 bottom left), played by FL's typing keys Z S X D C V G B H N J M Q 2 W 3 (C4 to D#5). Click an empty pad to set a cue at the playhead; click a set pad to play it. Shift-click or **Select all** to pick several.
 - **Cues:** drag a cue's top flag to move it, its bottom flag to set where it ends (otherwise it plays to the end of the sample).
-- **Pad settings:** Volume, Pitch, Attack, Release, Filter, Reverse, **Favorite** (Autoset leaves it alone) and Delete.
+- **Pad settings:** Volume, Pitch, Attack, Release, Filter, Reverse, **Length** (1/16 to 2 bars, or to the end), **Favorite** (Autoset leaves it alone) and Delete.
 - **Pad tools:** **Hold / Trigger**, **Mono**, **Velocity**, **Quantize** (cues snap to 1/8 beat), **Keyboard** (the selected cue across all keys), **Pitch 'n Time** and **Autoset** (Find samples, Find drums, Slice, Random). A newly loaded sample gets its pads filled automatically.
 
 **Advanced** (bottom bar) is the full ChopBloom: orbs with the sequence, keyboard (Zones / Classic) and effects tabs, presets, Save and Share. Both views share the same settings; projects made before 1.6 open in Advanced.
