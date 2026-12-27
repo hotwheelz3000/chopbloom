@@ -106,6 +106,10 @@ public:
     void sixEvenChops (int slot);            // Zones: 6 equal chops, one per key
     void chopEvery (int slot, double beats); // markers every so many beats of the loop
     void setKeyFx (int slot, int key, const cb::KeyFx&);
+    void setChopFx (int slot, int chop, const cb::KeyFx&, const juce::String& undoTag = {});
+    void setLoopVolume (int slot, float db);
+    std::atomic<int> keysLoop { 4 }; // which loop the keys play: 0..3, 4 = the selected one
+    int chopEveryPending = 0;
     // ---- Simple view (Serato-style cues)
     void setCue (int slot, int pad, const cb::Cue&, const juce::String& undoTag = {});
     void setCues (int slot, const std::array<cb::Cue, cb::numCues>&);
@@ -175,7 +179,7 @@ public:
     juce::AudioBuffer<float> renderBuffer (int bars, juce::String& problem); // exactly what gets dragged
     bool togglePreview (juce::String& problem); // play the dragged file once (true = started)
     bool isPreviewing() const { return std::atomic_load (&previewBuffer) != nullptr; }
-    bool simpleView = true;                      // the Serato-style view, saved with the project
+    bool simpleView = false;                     // 1.6-1.7 only; 2.0 has one screen
     static juce::File getRenderFolder();
     int dragBars = 8;
     bool dragTail = false; // false: exact length, tails wrap to the start so the file loops cleanly

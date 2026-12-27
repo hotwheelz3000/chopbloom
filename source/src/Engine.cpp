@@ -496,7 +496,7 @@ void Engine::startVoice (int loop, int slice, int offset, double semis, bool rev
     v->reverse = reverse;
     v->pos = reverse ? (double) (v->end - 1) : (double) v->start;
     v->bus = juce::jlimit (0, 2, bus);
-    v->gain = gain;
+    v->gain = gain * juce::Decibels::decibelsToGain (juce::jlimit (-36.0f, 12.0f, l->volumeDb));
     v->seq = seq;
     v->note = note;
     const int natural = (int) ((v->end - v->start) / v->rate);
@@ -747,54 +747,40 @@ void Engine::process (juce::AudioBuffer<float>& out, const juce::MidiBuffer& mid
                 const int limit = gate < 0.995f ? juce::jmax (64, (int) (stepLen / hits * gate)) : (1 << 30);
                 chokeSequencer (pos);
                 if (! loopSilenced (s.loop))
-                    startVoice (s.loop, s.slice, pos, semis, s.reverse, s.bus,
-                                0.85f * juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, s.gainDb)),
-                                limit, s.fade, true, -1, s.fadeIn);
-            }
-            else if (ev.kind == 1 && prm.simplePads)
-            {
-                // Simple view, like Serato Sample: keys play the selected loop's 16 cues (Keyboard mode: one cue, pitched)
-                const auto* lp = loops && prm.padLoop >= 0 && prm.padLoop < maxLoops ? loops->loops[(size_t) prm.padLoop].get() : nullptr;
-                const bool melody = prm.melodyNote >= 0;
-                const int k = (melody ? prm.melodyNote : ev.note) - cueFirstNote;
-                if (lp && k >= 0 && k < numCues && lp->cues[(size_t) k].start >= 0)
                 {
-                    const auto& cue = lp->cues[(size_t) k];
-                    for (auto& v : voices)
-                        if (v.active && v.release < 0 && ! v.seq && v.note >= 0 && (v.note == ev.note || prm.monoKeys))
-                        { v.release = 0; v.releaseLen = juce::jmax (8, (int) (sr * 0.004)); }
-                    const double semis = (melody ? juce::jlimit (-24, 24, ev.note - 60) : 0) + cue.fx.pitch;
-                    const float gain = (prm.velocity ? 0.3f + 0.7f * ev.vel : 0.9f) * juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, cue.fx.gainDb));
-                    startVoice (prm.padLoop, 0, pos, semis, cue.fx.reverse, 0, gain, 1 << 30, 0, false, ev.note, 0, -1, &cue.fx,
-                                cue.start, cue.end);
+                    // a chop sounds the same wherever it plays: its own level, pitch, filter and direction
+                    const auto& lp = loops->loops[(size_t) s.loop];
+                    const KeyFx* cf = lp && s.slice >= 0 && s.slice < maxSlices ? &lp->chopFx[(size_t) s.slice] : nullptr;
+                    const float chopGain = cf ? juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, cf->gainDb)) : 1.0f;
+                    KeyFx seqFx; if (cf) { seqFx.filter = cf->filter; } // fades come from the step
+                    startVoice (s.loop, s.slice, pos, semis + (cf ? cf->pitch : 0), s.reverse != (cf && cf->reverse), s.bus,
+                                0.85f * chopGain * juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, s.gainDb)),
+                                limit, s.fade, true, -1, s.fadeIn, -1, cf ? &seqFx : nullptr);
                 }
-            }
-            else if (ev.kind == 2 && prm.simplePads && ! prm.cueHold)
-            {
-                // Trigger mode: letting go of the key doesn't stop the cue
             }
             else if (ev.kind == 1)
             {
-                // Melody mode: every key plays one chop, pitched from where that key sits
+                // keys: chops 1-16 of one loop from C5 (Keyboard mode: one chop on every key, pitched)
+                const int loopIdx = prm.keysLoop >= 0 && prm.keysLoop < maxLoops ? prm.keysLoop : prm.padLoop;
+                const auto* lp = loops && loopIdx >= 0 && loopIdx < maxLoops ? loops->loops[(size_t) loopIdx].get() : nullptr;
                 const bool melody = prm.melodyNote >= 0;
-                const int source = melody ? prm.melodyNote : ev.note;
-                int l = 0, sl = 0;
-                if (loops && loops->mapNote (source, prm.keyLayout, l, sl))
+                const int k = (melody ? prm.melodyNote : ev.note) - padFirstNote;
+                if (lp && k >= 0 && k < numPads && k < lp->numSlices())
                 {
-                    const KeyFx* fx = nullptr;
-                    if (prm.keyLayout == layoutZones && loops->loops[(size_t) l])
-                    {
-                        const int k = source - zoneStart[l];
-                        if (k >= 0 && k < zoneKeys) fx = &loops->loops[(size_t) l]->keyFx[(size_t) k];
-                    }
+                    const auto& fx = lp->chopFx[(size_t) k];
                     for (auto& v : voices)
                         if (v.active && v.release < 0 && ! v.seq && v.note >= 0 && (v.note == ev.note || prm.monoKeys))
                         { v.release = 0; v.releaseLen = juce::jmax (8, (int) (sr * 0.004)); }
-                    const double semis = (melody ? juce::jlimit (-24, 24, ev.note - prm.melodyNote) : 0) + (fx ? fx->pitch : 0);
-                    const float gain = (0.3f + 0.7f * ev.vel) * (fx ? juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, fx->gainDb)) : 1.0f);
-                    startVoice (l, sl, pos, semis, fx && fx->reverse, 0, gain, 1 << 30, 0, false, ev.note, 0,
-                                loops->chopEnd (l, sl, prm.keyLayout, prm.chopLength), fx);
+                    const double semis = (melody ? juce::jlimit (-24, 24, ev.note - prm.melodyNote) : 0) + fx.pitch;
+                    const float gain = (prm.velocity ? 0.3f + 0.7f * ev.vel : 0.9f) * juce::Decibels::decibelsToGain (juce::jlimit (-24.0f, 12.0f, fx.gainDb));
+                    const int start = lp->sliceStart (k);
+                    const int end = fx.length < 0 ? lp->length() : fx.length > 0 ? juce::jmin (lp->length(), start + fx.length) : lp->sliceEnd (k);
+                    startVoice (loopIdx, k, pos, semis, fx.reverse, 0, gain, 1 << 30, 0, false, ev.note, 0, -1, &fx, start, end);
                 }
+            }
+            else if (ev.kind == 2 && ! prm.cueHold)
+            {
+                // Trigger mode: letting go of the key doesn't stop the chop
             }
             else
             {

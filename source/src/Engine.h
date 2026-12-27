@@ -28,7 +28,8 @@ struct KeyFx
     float release = 0; // 0..1 -> 10 ms..2 s after the key is let go
     float filter = 1;  // 1 = open, lower = darker (low-pass)
     bool reverse = false;
-    bool isNeutral() const { return gainDb == 0 && pitch == 0 && attack == 0 && release == 0 && filter >= 1 && ! reverse; }
+    int length = 0;    // chops: 0 = to the next chop, -1 = to the end of the loop, >0 = samples (Length menu)
+    bool isNeutral() const { return gainDb == 0 && pitch == 0 && attack == 0 && release == 0 && filter >= 1 && ! reverse && length == 0; }
 };
 
 // Simple view: a Serato-style cue on one of 16 pads
@@ -39,7 +40,9 @@ struct Cue
     bool favorite = false; // Autoset leaves it alone
     KeyFx fx;
 };
-constexpr int numCues = 16, cueFirstNote = 48; // C4 (Z on FL's typing keyboard) .. D#5 (3)
+constexpr int numCues = 16, cueFirstNote = 48; // old Simple view (1.7): C4 .. D#5
+// 2.0: keys and pads play one loop's chops 1-16 from C5 (Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0)
+constexpr int numPads = 16, padFirstNote = 60;
 
 struct Loop
 {
@@ -57,6 +60,9 @@ struct Loop
     std::array<int, zoneKeys> keySlices { -1, -1, -1, -1, -1, -1 }; // Zones layout: -1 = pick automatically
     std::array<KeyFx, zoneKeys> keyFx {};
     std::array<Cue, numCues> cues {};
+    std::array<KeyFx, maxSlices> chopFx {}; // 2.0: each chop's own settings, used everywhere it plays
+    float volumeDb = 0;                     // this loop's level in the mix
+    int chopEvery = 0;                      // last Chop menu choice in 1/16 notes (0 = Auto / Even / by hand), for the label
     int gridOffset = 0; // Grid edit: where beat 1 sits, in samples of the original file
     int userShift = 0;     // semitones the user added
     float keyShift = 0;    // semitones Key Match added
@@ -143,6 +149,7 @@ struct Params
     bool monoKeys = false;  // a new key cuts off the last one
     bool simplePads = false; // Simple view: keys play the selected loop's 16 cues
     int padLoop = 0;
+    int keysLoop = 4;        // 2.0: which loop the keys play: 0..3, 4 = the selected one
     bool cueHold = true;     // Hold: a cue plays while its key is down; Trigger: one tap plays it through
     bool velocity = true;
     bool metronome = false;  // Grid edit: clicks on the beat while the source plays

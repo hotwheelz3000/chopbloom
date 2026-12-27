@@ -435,27 +435,21 @@ int WaveView::markerNear (float x) const
 
 std::vector<WaveView::Chop> WaveView::keyChops (const std::vector<int>& markers) const
 {
+    // 2.0: every chop of the loop; the first 16 are on the keys and pads (Q 2 W 3 ...)
     std::vector<Chop> out;
     auto l = current();
     if (! l) return out;
-    const auto loops = proc.getLoops();
-    const int layout = proc.keyLayout();
-    const int chop = (int) proc.apvts.getRawParameterValue (CbID::chopLength)->load();
     const int n = (int) markers.size(), len = l->length();
-    auto add = [&] (int s, int note, int key) {
-        if (s < 0 || s >= n || note < 0 || note > 127) return;
-        const int e = loops->chopEnd (proc.selectedSlot, s, layout, chop);
-        out.push_back ({ s, note, markers[(size_t) s], e >= n ? len : markers[(size_t) e], key });
-    };
-    if (layout == cb::layoutZones)
-        for (int k = 0; k < cb::zoneKeys; ++k) add (l->keySlice (k), cb::zoneStart[proc.selectedSlot] + k, k);
-    else
-        for (int s = 0; s < n; ++s) add (s, loops->noteFor (proc.selectedSlot, s, layout), -1);
+    for (int s = 0; s < n; ++s)
+        out.push_back ({ s, s < cb::numPads ? cb::padFirstNote + s : -1, markers[(size_t) s], s + 1 < n ? markers[(size_t) s + 1] : len,
+                         s < cb::numPads ? s : -1 });
     return out;
 }
 
 bool WaveView::isKeyEdge (int marker) const
 {
+    juce::ignoreUnused (marker);
+    return false; // 2.0: every cut is a chop edge
     auto l = current();
     if (! l || proc.keyLayout() != cb::layoutZones) return false;
     const auto loops = proc.getLoops();
@@ -536,6 +530,21 @@ void WaveView::paint (juce::Graphics& g)
         glowRect (g, r.reduced (1.5f), colour, 12.0f, 0.55f);
         return;
     }
+    // beat grid: faint always, bright with bar numbers in Grid edit
+    if (l->beats > 0)
+    {
+        const double beatLen = (double) len / l->beats;
+        const int first = (int) std::floor ((viewStart * len - l->gridOffset) / beatLen) - 1;
+        const int last = (int) std::ceil (((viewStart + viewSpan) * len - l->gridOffset) / beatLen) + 1;
+        for (int b = first; b <= last; ++b)
+        {
+            const float x = xOf ((int) std::round (b * beatLen + l->gridOffset), len);
+            const bool bar = ((b % 4) + 4) % 4 == 0;
+            g.setColour (Colours::white.withAlpha (gridEdit ? (bar ? 0.75f : 0.35f) : (bar ? 0.10f : 0.04f)));
+            g.fillRect (x - 0.5f, r.getY() + 22.0f, gridEdit && bar ? 2.0f : 1.0f, r.getHeight() - 30.0f);
+            if (gridEdit && bar) { g.setFont (font (9.5f)); g.drawText (String (b / 4 + 1), Rectangle<float> (x + 3, r.getBottom() - 22, 30, 12), Justification::centredLeft); }
+        }
+    }
     // each key's chop as an outlined block with the key on a tab, so you can see what every key plays
     const bool zonesView = proc.keyLayout() == cb::layoutZones;
     {
@@ -545,15 +554,16 @@ void WaveView::paint (juce::Graphics& g)
         {
             const float x0 = xOf (ch.start, len), x1 = xOf (ch.end, len);
             const bool held = proc.isNoteHeld (ch.note);
-            const auto colour = ch.key >= 0 ? keyColour (proc.selectedSlot, ch.key) : loopColour (proc.selectedSlot);
+            const auto colour = ch.key >= 0 ? padColour (ch.key) : loopColour (proc.selectedSlot).withSaturation (0.15f);
+            const bool picked = ch.key >= 0 && ch.key == selectedCue;
             const float top = r.getY() + 22.0f + (float) (idx % 2) * 3.0f; // overlapping chops stay readable
             auto block = Rectangle<float> (x0 + 1.0f, top, juce::jmax (2.0f, x1 - x0 - 2.0f), r.getBottom() - top - 8.0f);
-            g.setColour (colour.withAlpha (held ? 0.42f : 0.13f));
-            g.fillRoundedRectangle (block, 4.0f);
-            g.setColour (colour.withAlpha (held ? 1.0f : 0.65f));
-            g.drawRoundedRectangle (block, 4.0f, held ? 2.0f : 1.0f);
+            g.setColour (colour.withAlpha (held ? 0.42f : picked ? 0.24f : 0.12f));
+            g.fillRoundedRectangle (block, 3.0f);
+            g.setColour (picked ? Colours::white.withAlpha (0.9f) : colour.withAlpha (held ? 1.0f : 0.55f));
+            g.drawRoundedRectangle (block, 3.0f, held || picked ? 1.6f : 1.0f);
             const float tx = juce::jmax (x0 + 2.0f, 12.0f); // stays on screen when the chop starts off the left edge
-            const float tabW = juce::jmin (zonesView ? 48.0f : 64.0f, x1 - tx - 2.0f);
+            const float tabW = juce::jmin (34.0f, x1 - tx - 2.0f);
             if (tabW >= 16.0f)
             {
                 auto tab = Rectangle<float> (tx, r.getY() + 3.0f, tabW, 17.0f);
@@ -561,9 +571,7 @@ void WaveView::paint (juce::Graphics& g)
                 g.fillRoundedRectangle (tab, 4.0f);
                 g.setColour (inkOn (held ? Colours::white : colour));
                 g.setFont (font (tabW < 30.0f ? 9.0f : 11.0f));
-                const auto mk = KeyboardView::macKey (ch.note);
-                String label = zonesView ? mk : noteName (ch.note);
-                if (! zonesView && mk.isNotEmpty() && tabW > 44.0f) label << " " << mk;
+                const String label = ch.note >= 0 ? KeyboardView::macKey (ch.note) : String (ch.slice + 1);
                 g.drawFittedText (label, tab.toNearestInt(), Justification::centred, 1, 0.7f);
             }
             ++idx;
@@ -590,8 +598,8 @@ void WaveView::paint (juce::Graphics& g)
     {
         const float x = xOf (markers[(size_t) i], len);
         const bool hot = i == hoverMarker || i == dragIndex;
-        const bool keyEdge = zonesView && isKeyEdge (i);
-        if (zonesView && ! keyEdge && ! hot)
+        const bool keyEdge = false;
+        if (false)
         {
             // slices only the sequence uses: faint, out of the way
             g.setColour (colour.withAlpha (0.22f));
@@ -770,7 +778,7 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
 {
     auto l = current();
     if (! l) return;
-    if (proc.simpleView) { cueMouseDown (e); return; }
+    if (proc.simpleView || gridEdit) { cueMouseDown (e); return; }
     dragged = false;
     const int m = markerNear (e.position.x);
     if (e.mods.isPopupMenu())
@@ -805,12 +813,13 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
     int slice = 0;
     for (int i = 0; i < l->numSlices(); ++i) if (l->slices[(size_t) i] <= s) slice = i;
     proc.audition (proc.selectedSlot, slice);
+    if (onChopClicked) onChopClicked (slice);
     if (e.mods.isShiftDown() && onSliceClicked) onSliceClicked (slice);
 }
 
 void WaveView::mouseDrag (const juce::MouseEvent& e)
 {
-    if (proc.simpleView)
+    if (proc.simpleView || (gridEdit && cueWhat == 3))
     {
         auto l = current();
         if (! l) return;
@@ -847,18 +856,21 @@ void WaveView::mouseDrag (const juce::MouseEvent& e)
     const int lo = dragMarkers[(size_t) (dragIndex - 1)] + 64;
     const int hi = (dragIndex + 1 < (int) dragMarkers.size() ? dragMarkers[(size_t) (dragIndex + 1)] : l->length()) - 64;
     if (hi <= lo) return;
-    dragMarkers[(size_t) dragIndex] = juce::jlimit (lo, hi, sampleAt (e.position.x, l->length()));
+    int at = sampleAt (e.position.x, l->length());
+    if (proc.apvts.getRawParameterValue (CbID::quantize)->load() > 0.5f) at = proc.snapToGrid (proc.selectedSlot, at);
+    dragMarkers[(size_t) dragIndex] = juce::jlimit (lo, hi, at);
     dragged = true;
     repaint();
 }
 
 void WaveView::mouseUp (const juce::MouseEvent&)
 {
-    if (proc.simpleView) { cueDrag = -1; return; }
+    if (proc.simpleView || gridEdit) { cueDrag = -1; return; }
     if (dragIndex > 0 && dragged)
     {
         auto l = current();
-        if (l) dragMarkers[(size_t) dragIndex] = cb::analysis::snapToZero (*l->original, dragMarkers[(size_t) dragIndex], 150);
+        if (l && proc.apvts.getRawParameterValue (CbID::quantize)->load() < 0.5f)
+            dragMarkers[(size_t) dragIndex] = cb::analysis::snapToZero (*l->original, dragMarkers[(size_t) dragIndex], 150);
         proc.setMarkers (proc.selectedSlot, dragMarkers);
     }
     dragIndex = -1;
@@ -1465,48 +1477,76 @@ juce::Rectangle<float> PadsView::padBounds (int k) const
 {
     // 2 rows of 8, MPC-style like Serato Sample: pads 1-8 on the bottom row
     const float gap = 8.0f, w = (getWidth() - 7 * gap) / 8.0f, hgt = (getHeight() - gap) / 2.0f;
-    const int col = k % 8, row = k < 8 ? 1 : 0;
+    const int col = k % 8, row = k / 8; // pad 1 (Q) top left, in keyboard order
     return { (float) col * (w + gap), (float) row * (hgt + gap), w, hgt };
 }
 
 void PadsView::paint (juce::Graphics& g)
 {
     using namespace juce;
-    const int slot = juce::jlimit (0, cb::maxLoops - 1, proc.selectedSlot);
+    const int slot = juce::jlimit (0, cb::maxLoops - 1, loopToShow ? loopToShow() : proc.selectedSlot);
     const auto l = proc.getLoops()->loops[(size_t) slot];
-    for (int k = 0; k < cb::numCues; ++k)
+    for (int k = 0; k < cb::numPads; ++k)
     {
         const auto r = padBounds (k);
-        const bool set = l && l->cues[(size_t) k].start >= 0;
-        const int note = cb::cueFirstNote + k;
+        const bool set = l && k < l->numSlices();
+        const int note = cb::padFirstNote + k;
         const bool hot = set && (proc.isNoteHeld (note) || pressed == k);
         const auto col = padColour (k);
-        auto fill = set ? col.withMultipliedBrightness (hot ? 1.15f : 0.85f) : controlColour().darker (0.15f);
-        g.setColour (Colours::black.withAlpha (0.25f));
-        g.fillRoundedRectangle (r.translated (0, 2), 7.0f);
+        auto fill = set ? col.withMultipliedSaturation (0.85f).withMultipliedBrightness (hot ? 1.1f : 0.8f) : controlColour().darker (0.15f);
+        g.setColour (Colours::black.withAlpha (0.28f));
+        g.fillRoundedRectangle (r.translated (0, 2), 6.0f);
         g.setColour (fill);
-        g.fillRoundedRectangle (r, 7.0f);
+        g.fillRoundedRectangle (r, 6.0f);
         if (set)
         {
-            g.setGradientFill (ColourGradient (Colours::white.withAlpha (hot ? 0.3f : 0.14f), 0, r.getY(), Colours::transparentWhite, 0, r.getCentreY(), false));
-            g.fillRoundedRectangle (r, 7.0f);
+            g.setGradientFill (ColourGradient (Colours::white.withAlpha (hot ? 0.28f : 0.12f), 0, r.getY(), Colours::transparentWhite, 0, r.getCentreY(), false));
+            g.fillRoundedRectangle (r, 6.0f);
+            // a tiny picture of the chop
+            const int s0 = l->sliceStart (k), s1 = l->sliceEnd (k);
+            const auto wr = r.reduced (8.0f, 0).withTrimmedTop (r.getHeight() * 0.62f).withTrimmedBottom (8.0f);
+            g.setColour (inkOn (fill).withAlpha (0.35f));
+            const int cols = juce::jmax (1, (int) wr.getWidth() / 2);
+            std::vector<float> peaks ((size_t) cols, 0.0f);
+            float top = 1.0e-4f;
+            const int total = l->original->getNumSamples();
+            for (int i = 0; i < cols; ++i)
+            {
+                const int a = s0 + (int) ((juce::int64) (s1 - s0) * i / cols), b = juce::jmin (total, s0 + (int) ((juce::int64) (s1 - s0) * (i + 1) / cols));
+                float m = 0;
+                for (int sIdx = a; sIdx < b; sIdx += juce::jmax (1, (b - a) / 12)) m = juce::jmax (m, std::abs (l->original->getSample (0, sIdx)));
+                peaks[(size_t) i] = m; top = juce::jmax (top, m);
+            }
+            g.setColour (inkOn (fill).withAlpha (0.55f));
+            for (int i = 0; i < cols; ++i)
+            {
+                const float hgt = juce::jmax (1.0f, peaks[(size_t) i] / top * wr.getHeight());
+                g.fillRect (wr.getX() + i * 2.0f, wr.getCentreY() - hgt * 0.5f, 1.2f, hgt);
+            }
         }
-        const bool sel = k == selected, pick = picked[(size_t) k];
-        g.setColour (sel ? Colours::white : pick ? Colours::white.withAlpha (0.6f) : inkOn (stageColour()).withAlpha (0.1f));
-        g.drawRoundedRectangle (r.reduced (1.0f), 7.0f, sel ? 2.5f : pick ? 1.5f : 1.0f);
+        const bool sel = k == selected;
+        g.setColour (sel ? Colours::white : inkOn (stageColour()).withAlpha (0.1f));
+        g.drawRoundedRectangle (r.reduced (1.0f), 6.0f, sel ? 2.0f : 1.0f);
         const auto ink = set ? inkOn (fill) : dimOn (fill);
         g.setColour (ink);
-        g.setFont (font (18.0f));
-        g.drawText (String (k + 1), r.withTrimmedBottom (r.getHeight() * 0.3f), Justification::centred);
-        g.setFont (font (10.0f, false));
-        g.drawText (KeyboardView::macKey (note), r.withTop (r.getBottom() - r.getHeight() * 0.34f), Justification::centred);
-        if (set && l->cues[(size_t) k].favorite) { g.setFont (font (12.0f)); g.drawText (String::fromUTF8 ("\xe2\x98\x85"), r.reduced (5).removeFromTop (14), Justification::topRight); }
+        g.setFont (font (17.0f));
+        g.drawText (KeyboardView::macKey (note), r.withHeight (r.getHeight() * 0.5f).translated (0, 4), Justification::centred);
+        g.setFont (font (9.5f, false));
+        g.setColour (ink.withAlpha (0.75f));
+        g.drawText (String (k + 1), r.reduced (6, 4), Justification::topLeft);
+        if (set && ! l->chopFx[(size_t) k].isNeutral()) g.drawText ("*", r.reduced (6, 3), Justification::topRight);
+    }
+    if (! l)
+    {
+        g.setColour (dimOn (stageColour()));
+        g.setFont (font (13.0f, false));
+        g.drawText ("Load a loop: click an empty orb or drop a file", getLocalBounds(), Justification::centred);
     }
 }
 
 void PadsView::mouseDown (const juce::MouseEvent& e)
 {
-    for (int k = 0; k < cb::numCues; ++k)
+    for (int k = 0; k < cb::numPads; ++k)
         if (padBounds (k).contains (e.position))
         {
             pressed = k;
@@ -2163,8 +2203,7 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
                           "Click a key to choose which chop.");
     melodyBtn.onClick = [this] {
         if (proc.melodyNote.load() >= 0) proc.melodyNote = -1;
-        else if (proc.simpleView) proc.melodyNote = cb::cueFirstNote + pads.selected;
-        else proc.melodyNote = keys.selectedNote >= 0 ? keys.selectedNote : cb::zoneStart[0];
+        else proc.melodyNote = cb::padFirstNote + selectedChop; // the selected chop on every key
         melodyBtn.setToggleState (proc.melodyNote.load() >= 0, juce::dontSendNotification);
         keys.repaint();
     };
@@ -2339,7 +2378,7 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
         proc.resliceLoop (proc.selectedSlot); proc.resetKeySlices (proc.selectedSlot); showMessage ("Chopped at the hits.");
     };
     pads.onPad = [this] (int k, bool shift) { selectPad (k, shift); };
-    pads.onPadUp = [this] (int k) { if (proc.apvts.getRawParameterValue (CbID::cueHold)->load() > 0.5f) proc.padOff = cb::cueFirstNote + k; };
+    pads.onPadUp = [this] (int k) { if (proc.apvts.getRawParameterValue (CbID::cueHold)->load() > 0.5f) proc.padOff = cb::padFirstNote + k; };
     wave.onCueSelected = [this] (int k) { pads.selected = k; pads.picked = {}; refreshKeyFx(); pads.repaint(); };
     wave.onPlayheadMoved = [this] (int smp) { if (proc.isSourcePlaying()) proc.playSource (proc.selectedSlot, smp); overview.repaint(); };
     if (keys.selectedNote < 0) keys.selectedNote = cb::zoneStart[juce::jlimit (0, 3, proc.selectedSlot)];
@@ -2444,12 +2483,263 @@ EditorContent::EditorContent (ChopBloomProcessor& p)
     message.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (message);
 
+    // ---- 2.0: one screen
+    auto menuBtn = [this] (juce::TextButton& b, const juce::String& tip) { styleButton (b, themeA()); b.setTooltip (tip); addChildComponent (b); };
+    menuBtn (randomMenu, "Randomize options: only which loop each step uses, only which chop, and the Guide rhythm.");
+    randomMenu.onClick = [this] { openRandomMenu(); };
+    menuBtn (chopMenuBtn, "How this loop is chopped: at its hits, into a number of even chops, or every 1/16 to 4 bars.");
+    chopMenuBtn.onClick = [this] { openChopMenu(); };
+    menuBtn (waveMoreBtn, "Quantize, Freeze, Grid edit and slicing settings.");
+    waveMoreBtn.onClick = [this] { openWaveMore(); };
+    menuBtn (feelBtn, "Feel: Gate, Nudge, Chance, Tight, Random Pitch and Scale.");
+    feelBtn.onClick = [this] { openFeel(); };
+    menuBtn (seqMoreBtn, "Pattern filter, slide the beat, lock or unlock steps, remove empty steps.");
+    seqMoreBtn.onClick = [this] { openSeqMore(); };
+    menuBtn (keysBtn, "Which loop your keys and the pads play. Pick a loop so FL's piano roll always plays the same chops.");
+    keysBtn.onClick = [this] { openKeysMenu(); };
+    menuBtn (lenBtn, "How long this chop plays: to the next chop, a beat length, or to the end of the loop.");
+    keyFxReset.setButtonText ("Reset");
+    keyFxReset.setTooltip ("Put this chop's settings back to neutral.");
+    keyFxReset.onClick = [this] { if (auto l = proc.getLoops()->loops[(size_t) padsLoop()]) { proc.setChopFx (padsLoop(), selectedChop, {}); refreshKeyFx(); pads.repaint(); } };
+    keyRev.onClick = [this] {
+        if (auto l = proc.getLoops()->loops[(size_t) padsLoop()])
+        {
+            auto f = l->chopFx[(size_t) selectedChop]; f.reverse = ! f.reverse;
+            proc.setChopFx (padsLoop(), selectedChop, f); refreshKeyFx(); pads.repaint(); wave.repaint();
+        }
+    };
+    lenBtn.onClick = [this] {
+        juce::PopupMenu m;
+        m.addSectionHeader ("CHOP LENGTH");
+        m.addItem (200, "To the next chop");
+        const std::pair<int, const char*> opts[] = { { 1, "1/16" }, { 2, "1/8" }, { 4, "1/4" }, { 8, "1/2" }, { 16, "1 bar" }, { 32, "2 bars" } };
+        for (auto& [sixteenths, name] : opts) m.addItem (sixteenths, name);
+        m.addItem (100, "To the end of the loop");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (lenBtn), [this] (int r) {
+            auto l = proc.getLoops()->loops[(size_t) padsLoop()];
+            if (r <= 0 || ! l) return;
+            auto f = l->chopFx[(size_t) selectedChop];
+            f.length = r == 200 ? 0 : r == 100 ? -1 : (int) std::round ((double) l->length() / juce::jmax (1, l->beats) * r / 4.0);
+            proc.setChopFx (padsLoop(), selectedChop, f);
+            refreshKeyFx(); pads.repaint(); wave.repaint();
+        });
+    };
+    pads.onPad = [this] (int k, bool) { selectChop (k, true); };
+    pads.loopToShow = [this] { return padsLoop(); };
+    pads.onPadUp = [this] (int k) { if (proc.apvts.getRawParameterValue (CbID::cueHold)->load() > 0.5f) proc.padOff = cb::padFirstNote + k; };
+    pads.setTooltip ("Each pad is a chop of the loop, in order, played by Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0. Click to hear it and edit it on the right.");
+    wave.onChopClicked = [this] (int chop) { if (padsLoop() == proc.selectedSlot && chop < cb::numPads) selectChop (chop, false); };
+    tabBtns[1].setButtonText ("Pads");
+    colourBtn.setButtonText ("Theme");
+    colourBtn.setTooltip ("Themes and colours.");
+    holdBtn.onStateChange = [this] { holdBtn.setButtonText (holdBtn.getToggleState() ? "Hold" : "Trigger"); };
+    keyBtn.setButtonText ("MATCH");
+
     refreshPresetBox();
     refreshRhythmBox();
     selectStep (0);
     showTab (0);
     refreshColours();
     setSize (ChopBloomEditor::baseW, ChopBloomEditor::baseH);
+}
+
+int EditorContent::padsLoop() const
+{
+    const int k = proc.keysLoop.load();
+    return k >= 0 && k < cb::maxLoops ? k : juce::jlimit (0, cb::maxLoops - 1, proc.selectedSlot);
+}
+
+void EditorContent::selectChop (int chop, bool play)
+{
+    selectedChop = juce::jlimit (0, cb::numPads - 1, chop);
+    pads.selected = selectedChop;
+    if (play)
+    {
+        if (proc.melodyNote.load() >= 0) proc.melodyNote = cb::padFirstNote + selectedChop;
+        proc.padOn = cb::padFirstNote + selectedChop; // played like its key, with its settings
+    }
+    wave.selectedCue = padsLoop() == proc.selectedSlot ? selectedChop : -1;
+    refreshKeyFx();
+    pads.repaint();
+    wave.repaint();
+}
+
+void EditorContent::updateChopLabel()
+{
+    auto l = proc.getLoops()->loops[(size_t) juce::jlimit (0, 3, proc.selectedSlot)];
+    juce::String t = "Chop: ";
+    if (! l) t << "-";
+    else if (l->chopEvery > 0)
+    {
+        const int e = l->chopEvery;
+        t << (e == 16 ? juce::String ("1 bar") : e == 32 ? juce::String ("2 bars") : e == 64 ? juce::String ("4 bars") : "1/" + juce::String (16 / e));
+    }
+    else t << l->numSlices() << (l->edited ? " (edited)" : " at hits");
+    chopMenuBtn.setButtonText (t);
+    if (l) loopTitle.setText (juce::String (proc.selectedSlot + 1) + "   " + l->name, juce::dontSendNotification);
+    else loopTitle.setText ("Click an empty orb to load a loop", juce::dontSendNotification);
+    const int kl = proc.keysLoop.load();
+    keysBtn.setButtonText (kl >= 0 && kl < cb::maxLoops ? "Keys play: loop " + juce::String (kl + 1) : juce::String ("Keys play: selected loop"));
+}
+
+void EditorContent::openChopMenu()
+{
+    const int slot = proc.selectedSlot;
+    auto l = proc.getLoops()->loops[(size_t) slot];
+    if (! l) return;
+    juce::PopupMenu every, even, m;
+    const std::pair<int, const char*> opts[] = { { 1, "1/16" }, { 2, "1/8" }, { 4, "1/4" }, { 8, "1/2" }, { 16, "1 bar" }, { 32, "2 bars" }, { 64, "4 bars" } };
+    m.addSectionHeader ("CHOP EVERY");
+    for (auto& [sixteenths, name] : opts) m.addItem (sixteenths, name, true, l->chopEvery == sixteenths);
+    m.addSeparator();
+    m.addItem (300, "At the hits (Auto)", true, l->chopEvery == 0 && ! l->edited);
+    for (int n : { 4, 6, 8, 12, 16, 24, 32 }) even.addItem (400 + n, juce::String (n) + " chops");
+    m.addSubMenu ("Even", even);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (chopMenuBtn), [this, slot] (int r) {
+        if (r <= 0) return;
+        if (r < 100) proc.chopEvery (slot, r / 4.0);
+        else if (r == 300) { proc.resliceLoop (slot); }
+        else if (r > 400)
+        {
+            auto l = proc.getLoops()->loops[(size_t) slot];
+            if (! l) return;
+            std::vector<int> starts;
+            const int n = r - 400;
+            for (int i = 0; i < n; ++i) starts.push_back (i == 0 ? 0 : cb::analysis::snapToZero (*l->original, (int) ((juce::int64) l->length() * i / n), 150));
+            proc.setMarkers (slot, starts);
+        }
+        updateChopLabel(); wave.repaint(); pads.repaint(); stage.repaint();
+    });
+}
+
+void EditorContent::openWaveMore()
+{
+    juce::PopupMenu m, mode;
+    const bool q = proc.apvts.getRawParameterValue (CbID::quantize)->load() > 0.5f;
+    const bool drum = proc.apvts.getRawParameterValue (CbID::sliceDrum)->load() > 0.5f;
+    m.addItem (1, "Quantize (cuts snap to 1/8 beat)", true, q);
+    m.addItem (2, "Freeze (the view stays still)", true, wave.frozen);
+    m.addItem (3, "Grid edit (line up the beat grid, set BPM)", true, wave.gridEdit);
+    m.addSeparator();
+    m.addSectionHeader ("AUTO CHOPPING");
+    const int cur = (int) proc.apvts.getRawParameterValue (CbID::sliceMode)->load();
+    const char* modes[] = { "Hits (transient)", "Swells (loudness)" };
+    for (int i = 0; i < 2; ++i) m.addItem (10 + i, modes[i], true, cur == i);
+    m.addItem (12, "Tuned for drums", true, drum);
+    const int sensPct = juce::roundToInt (proc.apvts.getRawParameterValue (CbID::sens)->load() * 100);
+    juce::PopupMenu sm;
+    for (int v : { 20, 40, 60, 80, 95 }) sm.addItem (100 + v, juce::String (v) + "%", true, std::abs (sensPct - v) < 3);
+    m.addSubMenu ("Sensitivity (more = more chops)", sm);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (waveMoreBtn), [this] (int r) {
+        auto setP = [this] (const char* id, float v) { if (auto* p = proc.apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (v)); };
+        if (r == 1) setP (CbID::quantize, proc.apvts.getRawParameterValue (CbID::quantize)->load() > 0.5f ? 0.0f : 1.0f);
+        else if (r == 2) { wave.frozen = ! wave.frozen; wave.repaint(); }
+        else if (r == 3) setGridEdit (! wave.gridEdit, true);
+        else if (r == 10 || r == 11) { setP (CbID::sliceMode, (float) (r - 10)); }
+        else if (r == 12) setP (CbID::sliceDrum, proc.apvts.getRawParameterValue (CbID::sliceDrum)->load() > 0.5f ? 0.0f : 1.0f);
+        else if (r > 100) setP (CbID::sens, (r - 100) / 100.0f);
+        if (r >= 10 && r != 2 && r != 3) proc.resliceLoop (proc.selectedSlot);
+        updateChopLabel();
+    });
+}
+
+void EditorContent::openRandomMenu()
+{
+    juce::PopupMenu m, guide;
+    m.addItem (1, "Randomize everything");
+    m.addItem (2, "Only which loop each step uses");
+    m.addItem (3, "Only which chop each step uses");
+    const int g = (int) proc.apvts.getRawParameterValue (CbID::guide)->load();
+    if (auto* p = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter (CbID::guide)))
+        for (int i = 0; i < p->choices.size(); ++i) guide.addItem (50 + i, p->choices[i], true, g == i);
+    m.addSeparator();
+    m.addSubMenu ("Guide rhythm", guide);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (randomMenu), [this] (int r) {
+        if (r == 1) proc.randomize (ChopBloomProcessor::rndAll);
+        else if (r == 2) proc.randomize (ChopBloomProcessor::rndSamples);
+        else if (r == 3) proc.randomize (ChopBloomProcessor::rndSlices);
+        else if (r >= 50) { if (auto* p = proc.apvts.getParameter (CbID::guide)) p->setValueNotifyingHost (p->convertTo0to1 ((float) (r - 50))); return; }
+        else return;
+        afterPatternChange();
+    });
+}
+
+void EditorContent::openSeqMore()
+{
+    juce::PopupMenu m, feel;
+    const int cur = feelBox.getSelectedId();
+    const char* names[] = { "All patterns", "Straight", "Dotted", "Triplet" };
+    for (int i = 0; i < 4; ++i) feel.addItem (60 + i, names[i], true, cur == i + 1);
+    m.addSubMenu ("Pattern list", feel);
+    m.addSeparator();
+    m.addItem (1, "Slide the beat left");
+    m.addItem (2, "Slide the beat right");
+    m.addItem (3, "Lock all steps");
+    m.addItem (4, "Unlock all steps");
+    m.addItem (5, "Remove empty steps");
+    m.addItem (6, "Put steps in chop order");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (seqMoreBtn), [this] (int r) {
+        const int len = patternLength (proc);
+        if (r >= 60) { feelBox.setSelectedId (r - 59); return; }
+        if (r == 1) { proc.shiftPattern (-1); selectStep ((strip.selected + len - 1) % len); }
+        else if (r == 2) { proc.shiftPattern (1); selectStep ((strip.selected + 1) % len); }
+        else if (r == 3) lockAll.triggerClick();
+        else if (r == 4) unlockAll.triggerClick();
+        else if (r == 5) { proc.removeEmptySteps(); selectStep (0); }
+        else if (r == 6) proc.inOrder();
+        else return;
+        afterPatternChange();
+    });
+}
+
+namespace
+{
+    // Feel: the groove knobs, in a pop-up so the main screen stays clean
+    struct FeelPanel : public juce::Component
+    {
+        explicit FeelPanel (ChopBloomProcessor& p)
+            : gate (p.apvts, CbID::gate, "Gate", themeB(), "How much of each step a chop may ring. Lower is choppier."),
+              nudge (p.apvts, CbID::nudge, "Nudge", themeB(), "Pushes hits a little late at random for a looser feel."),
+              chance (p.apvts, CbID::chance, "Chance", themeB(), "How likely each step is to play."),
+              tight (p.apvts, CbID::tighten, "Tight", themeB(), "Skips the quiet bit at the start of each chop."),
+              randPitch (p.apvts, CbID::randPitch, "Rnd Pitch", themeB(), "How often a hit jumps up or down.")
+        {
+            for (auto* k : { &gate, &nudge, &chance, &tight, &randPitch }) addAndMakeVisible (*k);
+            styleButton (scale, themeA(), true);
+            scale.setTooltip ("Random pitch stays in the song key.");
+            scaleAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, CbID::scaleLock, scale);
+            addAndMakeVisible (scale);
+            setSize (5 * 76 + 20, 128);
+        }
+        void paint (juce::Graphics& g) override { g.fillAll (stageColour()); }
+        void resized() override
+        {
+            int x = 10;
+            for (auto* k : { &gate, &nudge, &chance, &tight, &randPitch }) { k->setBounds (x, 8, 76, 88); x += 76; }
+            scale.setBounds (getWidth() - 96, 100, 84, 22);
+        }
+        Knob gate, nudge, chance, tight, randPitch;
+        juce::TextButton scale { "Scale" };
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> scaleAtt;
+    };
+}
+
+void EditorContent::openFeel()
+{
+    juce::CallOutBox::launchAsynchronously (std::make_unique<FeelPanel> (proc), feelBtn.getScreenBounds(), nullptr);
+}
+
+void EditorContent::openKeysMenu()
+{
+    juce::PopupMenu m;
+    const int kl = proc.keysLoop.load();
+    m.addItem (5, "The selected loop", true, kl == 4);
+    for (int i = 0; i < cb::maxLoops; ++i) m.addItem (1 + i, "Loop " + juce::String (i + 1), proc.getLoops()->loops[(size_t) i] != nullptr, kl == i);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (keysBtn), [this] (int r) {
+        if (r <= 0) return;
+        proc.keysLoop = r == 5 ? 4 : r - 1;
+        updateChopLabel(); refreshKeyFx(); pads.repaint(); wave.repaint();
+    });
 }
 
 void EditorContent::assignSlice (int loop, int slice)
@@ -2576,116 +2866,71 @@ void EditorContent::showTab (int t)
 
 void EditorContent::updateVisibility()
 {
-    if (! proc.simpleView)
-    {
-        // the Simple view hides these; the Advanced view always shows them
-        for (juce::Component* c : { (juce::Component*) &tabBtns[0], (juce::Component*) &tabBtns[1], (juce::Component*) &tabBtns[2],
-                                    (juce::Component*) &randomBtn, (juce::Component*) &rndSamples, (juce::Component*) &rndSlices,
-                                    (juce::Component*) &guideBox, (juce::Component*) &keyBox, (juce::Component*) &songKey,
-                                    (juce::Component*) &dragHandle, (juce::Component*) &dragMenu, (juce::Component*) &playBtn,
-                                    (juce::Component*) &pitchKnob, (juce::Component*) &volume, (juce::Component*) &prevPreset,
-                                    (juce::Component*) &presetBtn, (juce::Component*) &nextPreset, (juce::Component*) &filterBox,
-                                    (juce::Component*) &savePreset, (juce::Component*) &shareBtn, (juce::Component*) &undoBtn,
-                                    (juce::Component*) &redoBtn, (juce::Component*) &clearAllBtn, (juce::Component*) &colourBtn,
-                                    (juce::Component*) &viewBtn, (juce::Component*) &message })
-            c->setVisible (true);
-        shownSynced = ! proc.isSynced(); // the tempo box and SYNC come back too
-        updateTempoDisplay();
-    }
-    const bool seq = tab == 0;
+    // ChopBloom 2.0: one screen. Hide everything, then show the top bar, orbs, waveform, the tab's controls and the footer.
+    const bool colourWasOpen = colourPanel.isVisible();
+    for (auto* child : getChildren()) child->setVisible (false);
+    const bool seq = tab == 0, padsTab = tab == 1, fx = tab == 2, grid = wave.gridEdit;
+    for (juce::Component* c : { (juce::Component*) &dragHandle, (juce::Component*) &dragMenu, (juce::Component*) &playBtn,
+                                (juce::Component*) &randomBtn, (juce::Component*) &randomMenu, (juce::Component*) &keyBox,
+                                (juce::Component*) &keyBtn, (juce::Component*) &songKey, (juce::Component*) &pitchKnob,
+                                (juce::Component*) &volume, (juce::Component*) &stage, (juce::Component*) &wave,
+                                (juce::Component*) &loopTitle, (juce::Component*) &loopMenuBtn, (juce::Component*) &zoomInBtn,
+                                (juce::Component*) &zoomOutBtn, (juce::Component*) &fitBtn, (juce::Component*) &tabBtns[0],
+                                (juce::Component*) &tabBtns[1], (juce::Component*) &tabBtns[2], (juce::Component*) &prevPreset,
+                                (juce::Component*) &presetBtn, (juce::Component*) &nextPreset, (juce::Component*) &filterBox,
+                                (juce::Component*) &savePreset, (juce::Component*) &shareBtn, (juce::Component*) &undoBtn,
+                                (juce::Component*) &redoBtn, (juce::Component*) &colourBtn, (juce::Component*) &clearAllBtn,
+                                (juce::Component*) &message })
+        c->setVisible (true);
+    // waveform header: the chop tools, or the grid tools while editing the grid
+    chopMenuBtn.setVisible (! grid);
+    waveMoreBtn.setVisible (! grid);
+    for (juce::Component* c : { (juce::Component*) &bpmDown, (juce::Component*) &bpmLabel, (juce::Component*) &bpmUp,
+                                (juce::Component*) &halfBtn, (juce::Component*) &x2Btn, (juce::Component*) &metroBtn,
+                                (juce::Component*) &gridSave, (juce::Component*) &gridCancel })
+        c->setVisible (grid);
+    // Sequence tab
     for (juce::Component* c : { (juce::Component*) &prevRhythm, (juce::Component*) &nextRhythm, (juce::Component*) &sparkle,
-                                (juce::Component*) &rndClear, (juce::Component*) &lockAll, (juce::Component*) &unlockAll,
-                                (juce::Component*) &rhythmBox, (juce::Component*) &lengthBox, (juce::Component*) &strip, (juce::Component*) &panel,
-                                (juce::Component*) &feelBox, (juce::Component*) &shiftLeft, (juce::Component*) &shiftRight })
+                                (juce::Component*) &rndClear, (juce::Component*) &rhythmBox, (juce::Component*) &lengthBox,
+                                (juce::Component*) &strip, (juce::Component*) &panel, (juce::Component*) &feelBtn,
+                                (juce::Component*) &seqMoreBtn })
         c->setVisible (seq);
-    keys.setVisible (tab == 1);
-    layoutBox.setVisible (tab == 1);
-    chopBox.setVisible (tab == 1);
-    monoBtn.setVisible (tab == 1);
-    melodyBtn.setVisible (tab == 1 && proc.keyLayout() == cb::layoutZones);
-    melodyBtn.setToggleState (proc.melodyNote.load() >= 0, juce::dontSendNotification);
-    refreshKeyFx();
-    resetKeysBtn.setVisible (tab == 1 && proc.keyLayout() == cb::layoutZones);
-    keyHint.setVisible (tab == 1 && proc.keyLayout() == cb::layoutZones);
-    if (tab != 1 && keys.assignNote >= 0) { keys.assignNote = -1; keys.onAssignChanged (-1); }
+    // Pads tab
+    for (juce::Component* c : { (juce::Component*) &pads, (juce::Component*) &keysBtn, (juce::Component*) &holdBtn,
+                                (juce::Component*) &monoBtn, (juce::Component*) &velBtn, (juce::Component*) &melodyBtn,
+                                (juce::Component*) &keyFxLabel, (juce::Component*) &keyVol, (juce::Component*) &keyPitch,
+                                (juce::Component*) &keyAtk, (juce::Component*) &keyRel, (juce::Component*) &keyFilt,
+                                (juce::Component*) &keyRev, (juce::Component*) &lenBtn, (juce::Component*) &keyFxReset })
+        c->setVisible (padsTab);
+    // Effects tab
     for (juce::Component* c : { (juce::Component*) &swing, (juce::Component*) &bits, (juce::Component*) &rate, (juce::Component*) &tone,
                                 (juce::Component*) &crushLevel, (juce::Component*) &feedback, (juce::Component*) &verb,
                                 (juce::Component*) &spaceLevel, (juce::Component*) &timeBox, (juce::Component*) &crushFxBox,
                                 (juce::Component*) &spaceFxBox, (juce::Component*) &masterFxBox, (juce::Component*) &crushFxAmt,
                                 (juce::Component*) &spaceFxAmt, (juce::Component*) &masterFxAmt })
-        c->setVisible (tab == 2);
-
-    stage.setVisible (! loopEditor);
-    for (auto* k : { &gate, &nudge, &chance, &tight, &randPitch }) k->setVisible (! loopEditor);
-    scaleBtn.setVisible (! loopEditor);
-    for (juce::Component* c : { (juce::Component*) &backBtn, (juce::Component*) &loopMenuBtn, (juce::Component*) &loopTitle,
-                                (juce::Component*) &wave, (juce::Component*) &keyBtn, (juce::Component*) &modeBox,
-                                (juce::Component*) &gridBox, (juce::Component*) &sens, (juce::Component*) &count,
-                                (juce::Component*) &drumBtn, (juce::Component*) &sixBtn, (juce::Component*) &everyBtn,
-                                (juce::Component*) &zoomInBtn, (juce::Component*) &zoomOutBtn, (juce::Component*) &fitBtn })
-        c->setVisible (loopEditor);
-    pads.setVisible (false); overview.setVisible (false); autoBtn.setVisible (false); useZonesBtn.setVisible (false);
-    viewBtn.setButtonText (proc.simpleView ? "Advanced" : "Simple");
-    melodyBtn.setButtonText ("Melody");
-    for (juce::Component* c : { (juce::Component*) &srcPlayBtn, (juce::Component*) &timeLabel, (juce::Component*) &freezeBtn,
-                                (juce::Component*) &gridBtn, (juce::Component*) &bpmDown, (juce::Component*) &bpmLabel,
-                                (juce::Component*) &bpmUp, (juce::Component*) &halfBtn, (juce::Component*) &x2Btn, (juce::Component*) &metroBtn,
-                                (juce::Component*) &gridSave, (juce::Component*) &gridCancel, (juce::Component*) &holdBtn,
-                                (juce::Component*) &velBtn, (juce::Component*) &quantBtn, (juce::Component*) &pntBtn,
-                                (juce::Component*) &autoModeBox, (juce::Component*) &selAllBtn, (juce::Component*) &favBtn,
-                                (juce::Component*) &delBtn, (juce::Component*) &trackInfo, (juce::Component*) &lenBtn })
-        c->setVisible (false);
-    if (proc.simpleView)
-    {
-        const bool colourWasOpen = colourPanel.isVisible();
-        for (auto* child : getChildren()) child->setVisible (false);
-        const bool zones = proc.keyLayout() == cb::layoutZones;
-        for (juce::Component* c : { (juce::Component*) &dragHandle, (juce::Component*) &dragMenu, (juce::Component*) &playBtn,
-                                    (juce::Component*) &pitchKnob, (juce::Component*) &volume, (juce::Component*) &trackInfo,
-                                    (juce::Component*) &stage, (juce::Component*) &overview, (juce::Component*) &wave,
-                                    (juce::Component*) &srcPlayBtn, (juce::Component*) &timeLabel, (juce::Component*) &freezeBtn,
-                                    (juce::Component*) &gridBtn, (juce::Component*) &zoomInBtn, (juce::Component*) &zoomOutBtn,
-                                    (juce::Component*) &fitBtn, (juce::Component*) &holdBtn, (juce::Component*) &monoBtn,
-                                    (juce::Component*) &velBtn, (juce::Component*) &quantBtn, (juce::Component*) &melodyBtn,
-                                    (juce::Component*) &pntBtn, (juce::Component*) &autoModeBox, (juce::Component*) &autoBtn,
-                                    (juce::Component*) &selAllBtn, (juce::Component*) &pads, (juce::Component*) &undoBtn,
-                                    (juce::Component*) &redoBtn, (juce::Component*) &viewBtn, (juce::Component*) &message })
-            c->setVisible (true);
-        for (juce::Component* c : { (juce::Component*) &bpmDown, (juce::Component*) &bpmLabel, (juce::Component*) &bpmUp,
-                                    (juce::Component*) &halfBtn, (juce::Component*) &x2Btn, (juce::Component*) &metroBtn,
-                                    (juce::Component*) &gridSave, (juce::Component*) &gridCancel })
-            c->setVisible (wave.gridEdit);
-        melodyBtn.setButtonText ("Keyboard");
-        favBtn.setVisible (true); delBtn.setVisible (true); lenBtn.setVisible (true);
-        shownSynced = ! proc.isSynced(); // make the tempo box show again
-        colourPanel.setVisible (colourWasOpen);
-        updateTempoDisplay();
-        refreshKeyFx();
-    }
+        c->setVisible (fx);
+    melodyBtn.setButtonText ("Keyboard");
+    melodyBtn.setToggleState (proc.melodyNote.load() >= 0, juce::dontSendNotification);
+    colourPanel.setVisible (colourWasOpen);
+    shownSynced = ! proc.isSynced(); // tempo box or host tempo, whichever applies
+    updateTempoDisplay();
+    if (padsTab) refreshKeyFx();
+    updateChopLabel();
 }
 
 void EditorContent::openLoopEditor (int slot)
 {
+    // 2.0: the waveform is always on screen; opening a loop just selects it
     if (! proc.getLoops()->loops[(size_t) juce::jlimit (0, 3, slot)]) return;
-    loopEditor = true;
-    wave.zoomFit();
     selectSlot (slot);
-    refreshEditorHeader();
-    updateVisibility();
-    repaint();
 }
 
-void EditorContent::closeLoopEditor()
-{
-    loopEditor = false;
-    updateVisibility();
-    repaint();
-}
+void EditorContent::closeLoopEditor() {}
 
 void EditorContent::refreshEditorHeader()
 {
     const auto& l = proc.getLoops()->loops[(size_t) proc.selectedSlot];
-    if (! l) { if (loopEditor) closeLoopEditor(); return; }
+    if (! l) { loopTitle.setText ("Loop " + juce::String (proc.selectedSlot + 1) + "  ·  empty: click its orb or drop a file", juce::dontSendNotification); return; }
     static const juce::String dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
     juce::String t;
     t << "Loop " << (proc.selectedSlot + 1) << dot << l->name << dot << juce::roundToInt (l->bpm);
@@ -2802,17 +3047,12 @@ void EditorContent::selectSlot (int slot)
     const bool changed = slot != proc.selectedSlot;
     proc.selectedSlot = slot;
     proc.padLoop = slot;
-    if (changed && proc.simpleView) { proc.stopSource(); wave.playhead = 0; if (wave.gridEdit) setGridEdit (false, true); }
     wave.highlightSlice = -1;
-    if (proc.simpleView)
-    {
-        keys.selectedNote = cb::zoneStart[juce::jlimit (0, 3, slot)] + pads.selected;
-        if (changed) wave.zoomFit();
-        refreshKeyFx();
-        pads.repaint();
-        overview.repaint();
-    }
-    if (loopEditor) refreshEditorHeader();
+    if (changed) { wave.zoomFit(); if (wave.gridEdit) setGridEdit (false, true); }
+    refreshEditorHeader();
+    updateChopLabel();
+    refreshKeyFx();
+    pads.repaint();
     wave.repaint();
     stage.repaint();
 }
@@ -2823,10 +3063,9 @@ void EditorContent::selectStep (int i)
     stage.selectedStep = i;
     panel.setStepIndex (i);
     const auto st = proc.getPattern().steps[(size_t) i];
-    if (proc.getLoops()->loops[(size_t) st.loop] && st.loop != proc.selectedSlot && ! loopEditor) proc.selectedSlot = st.loop;
+    if (proc.getLoops()->loops[(size_t) st.loop] && st.loop != proc.selectedSlot) selectSlot (st.loop);
     wave.highlightSlice = st.loop == proc.selectedSlot ? st.slice : -1;
     wave.highlightStep = i;
-    if (proc.simpleView) { refreshKeyFx(); pads.repaint(); overview.repaint(); }
     strip.repaint();
     wave.repaint();
     stage.repaint();
@@ -2843,6 +3082,8 @@ void EditorContent::chooseFileFor (int slot)
 
 void EditorContent::setSimple (bool on)
 {
+    juce::ignoreUnused (on);
+    on = false; // 2.0: one screen
     proc.simpleView = on;
     proc.simplePadsOn = on;
     proc.padLoop = proc.selectedSlot;
@@ -2902,11 +3143,11 @@ void EditorContent::selectPad (int k, bool shift)
             proc.setCue (slot, k, cue);
         }
         else if (! wave.frozen)
-            proc.padOn = cb::cueFirstNote + k; // play it like its key
+            proc.padOn = cb::padFirstNote + k; // play it like its key
         // jump the view to the cue
         if (wave.isZoomed()) wave.setViewCentre ((double) cue.start / juce::jmax (1, l->length()));
     }
-    if (proc.melodyNote.load() >= 0) proc.melodyNote = cb::cueFirstNote + k;
+    if (proc.melodyNote.load() >= 0) proc.melodyNote = cb::padFirstNote + k;
     cuePadsChanged();
 }
 
@@ -2971,26 +3212,18 @@ bool EditorContent::keyFxSelected (int& slot, int& key) const
 
 void EditorContent::refreshKeyFx()
 {
-    int slot = 0, key = 0;
-    const bool show = (proc.simpleView || tab == 1) && keyFxSelected (slot, key);
-    for (juce::Component* c : { (juce::Component*) &keyFxLabel, (juce::Component*) &keyVol, (juce::Component*) &keyPitch,
-                                (juce::Component*) &keyAtk, (juce::Component*) &keyRel, (juce::Component*) &keyFilt, (juce::Component*) &keyFxReset,
-                                (juce::Component*) &keyRev })
-        c->setVisible (show);
-    keyFxReset.setVisible (show && ! proc.simpleView);
+    const int slot = padsLoop();
+    auto l = proc.getLoops()->loops[(size_t) slot];
+    const bool show = tab == 1 && l != nullptr;
+    for (juce::Component* comp : { (juce::Component*) &keyFxLabel, (juce::Component*) &keyVol, (juce::Component*) &keyPitch,
+                                   (juce::Component*) &keyAtk, (juce::Component*) &keyRel, (juce::Component*) &keyFilt,
+                                   (juce::Component*) &keyRev, (juce::Component*) &lenBtn, (juce::Component*) &keyFxReset })
+        comp->setVisible (show);
     if (! show) return;
-    const auto& f = proc.simpleView ? proc.getLoops()->loops[(size_t) slot]->cues[(size_t) pads.selected].fx
-                                    : proc.getLoops()->loops[(size_t) slot]->keyFx[(size_t) key];
-    if (proc.simpleView)
-    {
-        const auto& cue = proc.getLoops()->loops[(size_t) slot]->cues[(size_t) pads.selected];
-        favBtn.setToggleState (cue.favorite, juce::dontSendNotification);
-        const int n = (int) pickedPads().size();
-        keyFxLabel.setText ("PAD " + juce::String (pads.selected + 1) + "   " + KeyboardView::macKey (cb::cueFirstNote + pads.selected)
-                            + (n > 1 ? "   (" + juce::String (n) + " PADS)" : juce::String()) + (cue.start < 0 ? "   EMPTY" : ""), juce::dontSendNotification);
-    }
-    if (! proc.simpleView)
-        keyFxLabel.setText (juce::String ("KEY ") + KeyboardView::macKey (cb::zoneStart[slot] + key) + "   SAMPLE " + juce::String (slot + 1), juce::dontSendNotification);
+    const bool exists = selectedChop < l->numSlices();
+    const auto& f = l->chopFx[(size_t) selectedChop];
+    keyFxLabel.setText ("CHOP " + juce::String (selectedChop + 1) + "   KEY " + KeyboardView::macKey (cb::padFirstNote + selectedChop)
+                        + "   LOOP " + juce::String (slot + 1) + (exists ? juce::String() : juce::String ("   (no chop here)")), juce::dontSendNotification);
     keyFxLabel.setColour (juce::Label::textColourId, inkOn (stageColour()));
     keyVol.setValue (f.gainDb, juce::dontSendNotification);
     keyPitch.setValue (f.pitch, juce::dontSendNotification);
@@ -2998,34 +3231,30 @@ void EditorContent::refreshKeyFx()
     keyRel.setValue (juce::roundToInt (f.release * 100), juce::dontSendNotification);
     keyFilt.setValue (juce::roundToInt (f.filter * 100), juce::dontSendNotification);
     keyRev.setToggleState (f.reverse, juce::dontSendNotification);
-    if (proc.simpleView) keyRev.setToggleState (proc.getLoops()->loops[(size_t) slot]->cues[(size_t) pads.selected].fx.reverse, juce::dontSendNotification);
+    juce::String len = "Length: next chop";
+    if (f.length < 0) len = "Length: to end";
+    else if (f.length > 0)
+    {
+        const double beats = f.length / ((double) l->length() / juce::jmax (1, l->beats));
+        const int sixteenths = juce::roundToInt (beats * 4.0);
+        len = "Length: " + (sixteenths == 16 ? juce::String ("1 bar") : sixteenths == 32 ? juce::String ("2 bars") : "1/" + juce::String (16 / juce::jmax (1, sixteenths)));
+    }
+    lenBtn.setButtonText (len);
+    for (auto* sl : { &keyVol, &keyPitch, &keyAtk, &keyRel, &keyFilt }) sl->setEnabled (exists);
 }
 
 void EditorContent::commitKeyFx()
 {
-    int slot = 0, key = 0;
-    if (! keyFxSelected (slot, key)) return;
-    cb::KeyFx f;
+    const int slot = padsLoop();
+    auto l = proc.getLoops()->loops[(size_t) slot];
+    if (! l) return;
+    auto f = l->chopFx[(size_t) selectedChop];
     f.gainDb = (float) keyVol.getValue();
     f.pitch = (int) keyPitch.getValue();
     f.attack = (float) keyAtk.getValue() / 100.0f;
     f.release = (float) keyRel.getValue() / 100.0f;
     f.filter = (float) keyFilt.getValue() / 100.0f;
-    if (proc.simpleView)
-    {
-        const auto l = proc.getLoops()->loops[(size_t) slot];
-        for (int k : pickedPads())
-        {
-            auto q = l->cues[(size_t) k];
-            const bool rev = q.fx.reverse;
-            q.fx = f; q.fx.reverse = rev;
-            proc.setCue (slot, k, q, "padfx");
-        }
-        pads.repaint();
-        return;
-    }
-    f.reverse = proc.getLoops()->loops[(size_t) slot]->keyFx[(size_t) key].reverse;
-    proc.setKeyFx (slot, key, f);
+    proc.setChopFx (slot, selectedChop, f, "chop" + juce::String (selectedChop));
     pads.repaint();
 }
 
@@ -3066,7 +3295,14 @@ void EditorContent::openSlotMenu (int slot, juce::Component* target)
     m.addItem (1, l ? "Replace audio..." : "Load audio...");
     if (l)
     {
-        m.addItem (3, "Edit slices");
+        m.addItem (3, "Show in the waveform", slot != proc.selectedSlot);
+        juce::PopupMenu vol;
+        for (int i = 0; i < 9; ++i)
+        {
+            const float db = 6.0f - 3.0f * i;
+            vol.addItem (500 + i, (db > 0 ? "+" : "") + juce::String ((int) db) + " dB", true, std::abs (l->volumeDb - db) < 0.1f);
+        }
+        m.addSubMenu ("Volume: " + juce::String (l->volumeDb, 0) + " dB", vol);
         m.addSeparator();
         m.addItem (20, "Solo (only this loop plays in the beat)", true, l->solo);
         m.addItem (21, "Mute (this loop is silent in the beat)", true, l->mute);
@@ -3115,6 +3351,7 @@ void EditorContent::openSlotMenu (int slot, juce::Component* target)
         else if (r == 17) proc.resliceLoop (slot);
         else if (r == 300) proc.setKeyOverride (slot, -1);
         else if (r >= 400 && r < 424) proc.setKeyOverride (slot, r - 400);
+        else if (r >= 500 && r < 509) { proc.setLoopVolume (slot, 6.0f - 3.0f * (r - 500)); stage.repaint(); }
     });
 }
 
@@ -3158,30 +3395,8 @@ void EditorContent::tick()
     const int step = proc.uiStep.load();
     if (step != lastStep) { lastStep = step; strip.playing = step; stage.playing = step; strip.repaint(); stage.repaint(); }
     const float pos = proc.uiPos.load();
-    if ((loopEditor || proc.simpleView) && std::abs (pos - lastPos) > 0.0005f) { lastPos = pos; wave.repaint(); if (proc.simpleView) overview.repaint(); }
-    if (proc.simpleView)
-    {
-        const auto l = proc.getLoops()->loops[(size_t) juce::jlimit (0, 3, proc.selectedSlot)];
-        const float sp = proc.sourcePosUi.load();
-        if (l && sp >= 0) { wave.followPlayhead ((int) (sp * l->length())); overview.repaint(); }
-        else { const float up = proc.uiPos.load(); if (std::abs (up - lastPos) > 0.0005f) { lastPos = up; wave.repaint(); overview.repaint(); } }
-        srcPlayBtn.setButtonText (sp >= 0 ? "Pause" : "Play");
-        if (l)
-        {
-            const double secs = wave.playhead / juce::jmax (1.0, l->sourceRate);
-            timeLabel.setText (juce::String ((int) secs / 60) + ":" + juce::String (std::fmod (secs, 60.0), 1).paddedLeft ('0', 4), juce::dontSendNotification);
-            bpmLabel.setText (juce::String (l->bpm, 1) + " BPM", juce::dontSendNotification);
-            const juce::String info = l->name + "     " + cb::analysis::keyName (l->effectiveKey(), l->effectiveMinor()) + "     "
-                                      + juce::String (l->bpm, 1) + " BPM" + (l->stretch ? juce::String() : juce::String ("  (not stretched)"));
-            if (trackInfo.getText() != info) trackInfo.setText (info, juce::dontSendNotification);
-            pntBtn.setToggleState (l->stretch, juce::dontSendNotification);
-        }
-        else if (trackInfo.getText().isNotEmpty()) trackInfo.setText ({}, juce::dontSendNotification);
-        trackInfo.setColour (juce::Label::textColourId, inkOn (backgroundColour()));
-        timeLabel.setColour (juce::Label::textColourId, inkOn (stageColour()));
-        bpmLabel.setColour (juce::Label::textColourId, inkOn (stageColour()));
-        pads.repaint();
-    }
+    if (std::abs (pos - lastPos) > 0.0005f) { lastPos = pos; wave.repaint(); }
+    if (tab == 1) pads.repaint();
     const int note = proc.uiNote.load();
     if (note != lastNote) { lastNote = note; keys.litNote = note; keys.repaint(); }
     const int v = proc.patternVersion.load();
@@ -3201,7 +3416,10 @@ void EditorContent::tick()
     {
         lastLoops = loops.get();
         panel.refresh();
-        if (loopEditor) refreshEditorHeader();
+        refreshEditorHeader();
+        updateChopLabel();
+        refreshKeyFx();
+        pads.repaint();
         const auto st = proc.getPattern().steps[(size_t) strip.selected];
         wave.highlightSlice = st.loop == proc.selectedSlot ? st.slice : -1;
         wave.highlightStep = strip.selected;
@@ -3213,16 +3431,17 @@ void EditorContent::tick()
         lastHeldLo = lo; lastHeldHi = hi;
         keys.repaint();
         stage.repaint();
-        if (loopEditor) wave.repaint();
+        wave.repaint();
+        pads.repaint();
     }
     updateTempoDisplay();
     undoBtn.setEnabled (proc.canUndo());
     redoBtn.setEnabled (proc.canRedo());
     if (proc.currentPresetName != shownPreset) refreshPresetBox();
     const auto k = proc.songKey();
-    if (k != shownKey) { shownKey = k; songKey.setText (k, juce::dontSendNotification); if (loopEditor) refreshEditorHeader(); }
+    if (k != shownKey) { shownKey = k; songKey.setText (k, juce::dontSendNotification); refreshEditorHeader(); }
     if (proc.sliceNoticeVersion.load() != lastNotice) { lastNotice = proc.sliceNoticeVersion.load(); showMessage (proc.sliceNotice); }
-    if (std::abs (proc.targetBpm() - lastTarget) > 0.5) { lastTarget = proc.targetBpm(); if (loopEditor) refreshEditorHeader(); }
+    if (std::abs (proc.targetBpm() - lastTarget) > 0.5) { lastTarget = proc.targetBpm(); refreshEditorHeader(); }
     if (messageTicks > 0 && --messageTicks == 0) message.setText ({}, juce::dontSendNotification);
 }
 
@@ -3243,39 +3462,30 @@ void EditorContent::paint (juce::Graphics& g)
     g.fillRect (0, 66, getWidth(), 1);
     g.setColour (hair);
     g.fillRect (0, 667, getWidth(), 1);
-    // dividers between the header groups
-    for (int x : { 265, 464, 696, 978 })
-        if (! proc.simpleView || x < 600) g.fillRect (x, 12, 1, 44);
+    for (int x : { 265, 470, 672, 916 }) g.fillRect (x, 12, 1, 44);
 
     // top bar labels
     g.setFont (labelFont());
     g.setColour (dimOn (bg));
     g.drawText ("TEMPO", 272, 8, 50, 14, Justification::centredLeft);
-    if (! proc.simpleView)
-    {
-        g.drawText ("GUIDE", 712, 8, 124, 14, Justification::centredLeft);
-        g.drawText ("KEY", 846, 8, 60, 14, Justification::centredLeft);
-    }
+    g.drawText ("KEY", 692, 8, 60, 14, Justification::centredLeft);
 
-    // stage
-    const Rectangle<float> st = proc.simpleView ? Rectangle<float> (20, 72, 330, 330) : Rectangle<float> (20, 72, 1140, 330);
-    softShadow (g, st, panelRadius);
-    g.setColour (themeStage());
-    g.fillRoundedRectangle (st, panelRadius);
-    g.setGradientFill (ColourGradient (themeA().withAlpha (0.03f), st.getX(), st.getY(), themeB().withAlpha (0.03f), st.getRight(), st.getBottom(), false));
-    g.fillRoundedRectangle (st, panelRadius);
-    g.setColour (inkOn (stc).withAlpha (0.08f));
-    g.drawRoundedRectangle (st.reduced (0.5f), panelRadius, 1.0f);
-    if (loopEditor)
+    // two panels: the orbs, and the selected loop's waveform
+    auto panelAt = [&] (Rectangle<float> r)
     {
-        g.setColour (dimOn (stc));
-        g.setFont (labelFont());
-        g.drawText ("SLICE BY", 36, 362, 60, 26, Justification::centredLeft);
-        g.drawText ("SENSITIVITY", 260, 362, 80, 26, Justification::centredLeft);
-        g.drawText ("SLICES", 520, 362, 50, 26, Justification::centredLeft);
-        g.drawText ("GRID", 714, 362, 40, 26, Justification::centredLeft);
-
-    }
+        softShadow (g, r, panelRadius);
+        g.setColour (themeStage());
+        g.fillRoundedRectangle (r, panelRadius);
+        g.setGradientFill (ColourGradient (themeA().withAlpha (0.03f), r.getX(), r.getY(), themeB().withAlpha (0.03f), r.getRight(), r.getBottom(), false));
+        g.fillRoundedRectangle (r, panelRadius);
+        g.setColour (inkOn (stc).withAlpha (0.08f));
+        g.drawRoundedRectangle (r.reduced (0.5f), panelRadius, 1.0f);
+    };
+    panelAt ({ 20, 72, 362, 330 });
+    panelAt ({ 390, 72, 770, 330 });
+    g.setColour (dimOn (stc));
+    g.setFont (labelFont (9.0f));
+    g.drawText ("LOOPS", 34, 80, 100, 14, Justification::centredLeft);
 
     // bottom panel
     const Rectangle<float> bp (20, 444, 1140, 218);
@@ -3284,19 +3494,12 @@ void EditorContent::paint (juce::Graphics& g)
     g.fillRoundedRectangle (bp, panelRadius);
     g.setColour (inkOn (stc).withAlpha (0.08f));
     g.drawRoundedRectangle (bp.reduced (0.5f), panelRadius, 1.0f);
-    if (proc.simpleView) { paintFooter (g, bg); return; }
     // segmented track behind the tabs
     const Rectangle<float> tabsTrack (20, 410, 336, 28);
     g.setColour (controlColour());
     g.fillRoundedRectangle (tabsTrack, ctlRadius);
     g.setColour (inkOn (controlColour()).withAlpha (0.10f));
     g.drawRoundedRectangle (tabsTrack.reduced (0.5f), ctlRadius, 1.0f);
-    if (tab == 1)
-    {
-        g.setColour (dimOn (bg));
-        g.setFont (labelFont());
-        g.drawText ("KEYS", 362, 410, 46, 28, Justification::centredRight);
-    }
     if (tab == 2)
     {
         g.setFont (labelFont (11.0f));
@@ -3345,60 +3548,60 @@ void EditorContent::resized()
     tempo.setBounds (270, 26, 100, 30);
     hostTempo.setBounds (270, 26, 100, 30);
     syncBtn.setBounds (322, 6, 48, 18);
-    playBtn.setBounds (378, 12, 80, 48);
-    randomBtn.setBounds (470, 10, 210, 30);
-    rndSamples.setBounds (470, 44, 103, 18);
-    rndSlices.setBounds (577, 44, 103, 18);
-    guideBox.setBounds (712, 26, 124, 28);
-    keyBox.setBounds (846, 26, 124, 28);
-    songKey.setBounds (890, 6, 80, 18);
-    pitchKnob.setBounds (984, 2, 76, 66);
-    volume.setBounds (1080, 2, 76, 66);
+    playBtn.setBounds (380, 12, 84, 48);
+    randomBtn.setBounds (474, 12, 150, 48);
+    randomMenu.setBounds (626, 12, 30, 48);
+    keyBox.setBounds (690, 26, 116, 30);
+    keyBtn.setBounds (810, 26, 74, 30);
+    songKey.setBounds (760, 6, 124, 18);
+    pitchKnob.setBounds (930, 2, 76, 66);
+    volume.setBounds (1010, 2, 76, 66);
 
-    // stage
-    stage.setBounds (20, 72, 1140, 330);
-    const int kw = 72, kx = 790;
-    gate.setBounds (kx, 310, kw, 86); nudge.setBounds (kx + kw, 310, kw, 86); chance.setBounds (kx + 2 * kw, 310, kw, 86);
-    tight.setBounds (kx + 3 * kw, 310, kw, 86); randPitch.setBounds (kx + 4 * kw, 310, kw, 86);
-    scaleBtn.setBounds (kx + 4 * kw + 10, 290, kw - 20, 18);
-    backBtn.setBounds (36, 84, 80, 26);
-    loopTitle.setBounds (126, 84, 760, 26);
-    zoomOutBtn.setBounds (894, 84, 30, 26);
-    zoomInBtn.setBounds (928, 84, 30, 26);
-    fitBtn.setBounds (962, 84, 64, 26);
-    loopMenuBtn.setBounds (1034, 84, 110, 26);
-    wave.setBounds (36, 118, 1108, 236);
-    modeBox.setBounds (96, 362, 108, 26);
-    drumBtn.setBounds (208, 362, 46, 26);
-    sens.setBounds (338, 362, 166, 26);
-    count.setBounds (572, 362, 130, 26);
-    gridBox.setBounds (748, 362, 90, 26);
-    keyBtn.setBounds (852, 362, 116, 26);
-    sixBtn.setBounds (976, 362, 76, 26);
-    everyBtn.setBounds (1056, 362, 88, 26);
-    message.setBounds (40, 376, 700, 20);
+    // orbs (left) and the selected loop's waveform (right)
+    stage.setBounds (20, 74, 360, 328);
+    loopTitle.setBounds (402, 80, 300, 26);
+    chopMenuBtn.setBounds (706, 80, 150, 26);
+    waveMoreBtn.setBounds (860, 80, 70, 26);
+    bpmDown.setBounds (706, 80, 26, 26);
+    bpmLabel.setBounds (734, 80, 86, 26);
+    bpmUp.setBounds (822, 80, 26, 26);
+    halfBtn.setBounds (852, 80, 34, 26);
+    x2Btn.setBounds (888, 80, 34, 26);
+    metroBtn.setBounds (926, 80, 56, 26);
+    gridSave.setBounds (986, 80, 50, 26);
+    gridCancel.setBounds (1040, 80, 60, 26);
+    zoomOutBtn.setBounds (936, 80, 28, 26);
+    zoomInBtn.setBounds (966, 80, 28, 26);
+    fitBtn.setBounds (996, 80, 40, 26);
+    loopMenuBtn.setBounds (1040, 80, 110, 26);
+    wave.setBounds (396, 110, 758, 286);
+    message.setBounds (402, 376, 600, 18);
 
-    // tabs + sequence toolbar
+    // tabs and their toolbars
     for (int i = 0; i < 3; ++i) tabBtns[i].setBounds (22 + i * 111, 412, 110, 24);
-    feelBox.setBounds (364, 410, 86, 28);
-    prevRhythm.setBounds (454, 410, 28, 28);
-    rhythmBox.setBounds (484, 410, 168, 28);
-    nextRhythm.setBounds (654, 410, 28, 28);
-    sparkle.setBounds (688, 410, 30, 28);
-    rndClear.setBounds (722, 410, 92, 28);
-    shiftLeft.setBounds (820, 410, 28, 28);
-    shiftRight.setBounds (850, 410, 28, 28);
-    lockAll.setBounds (884, 410, 68, 28);
-    unlockAll.setBounds (956, 410, 62, 28);
-    lengthBox.setBounds (1024, 410, 136, 28);
+    prevRhythm.setBounds (366, 410, 28, 28);
+    rhythmBox.setBounds (396, 410, 190, 28);
+    nextRhythm.setBounds (588, 410, 28, 28);
+    sparkle.setBounds (620, 410, 30, 28);
+    rndClear.setBounds (654, 410, 96, 28);
+    feelBtn.setBounds (754, 410, 76, 28);
+    seqMoreBtn.setBounds (834, 410, 70, 28);
+    lengthBox.setBounds (1010, 410, 150, 28);
+    keysBtn.setBounds (366, 410, 190, 28);
+    holdBtn.setBounds (560, 410, 76, 28);
+    monoBtn.setBounds (640, 410, 62, 28);
+    velBtn.setBounds (706, 410, 80, 28);
+    melodyBtn.setBounds (790, 410, 90, 28);
 
     // bottom panel
     strip.setBounds (32, 454, 1116, 100);
     panel.setBounds (32, 562, 1116, 96);
-    keys.setBounds (32, 456, 1116, 152);
-    keyFxLabel.setBounds (34, 618, 190, 26);
-    { int x = 228; for (auto* sl : { &keyVol, &keyPitch, &keyAtk, &keyRel, &keyFilt }) { sl->setBounds (x, 618, 158, 26); x += 164; } }
-    keyFxReset.setBounds (1048, 618, 98, 26);
+    pads.setBounds (32, 456, 712, 194);
+    keyFxLabel.setBounds (756, 452, 392, 22);
+    { int y = 478; for (auto* sl : { &keyVol, &keyPitch, &keyAtk, &keyRel, &keyFilt }) { sl->setBounds (756, y, 392, 24); y += 28; } }
+    keyRev.setBounds (756, 622, 126, 26);
+    lenBtn.setBounds (886, 622, 126, 26);
+    keyFxReset.setBounds (1016, 622, 132, 26);
     const int ky = 476, kh = 96, ew = 86;
     swing.setBounds (52, ky, ew, kh);
     bits.setBounds (190, ky, ew, kh); rate.setBounds (190 + ew, ky, ew, kh); tone.setBounds (190 + 2 * ew, ky, ew, kh);
@@ -3409,32 +3612,18 @@ void EditorContent::resized()
     spaceFxBox.setBounds (604, 592, 140, 26); spaceFxAmt.setBounds (750, 592, 206, 26);
     masterFxBox.setBounds (990, 500, 150, 26); masterFxAmt.setBounds (990, 536, 150, 26);
 
-    // bottom bar
+    // footer
     prevPreset.setBounds (250, 676, 30, 32);
-    presetBtn.setBounds (284, 676, 260, 32);
-    nextPreset.setBounds (548, 676, 30, 32);
-    filterBox.setBounds (584, 676, 96, 32);
-    savePreset.setBounds (690, 676, 64, 32);
-    shareBtn.setBounds (760, 676, 70, 32);
-    undoBtn.setBounds (850, 676, 64, 32);
-    redoBtn.setBounds (918, 676, 64, 32);
-    clearAllBtn.setBounds (1066, 676, 94, 32);
-    colourBtn.setBounds (990, 676, 70, 32);
+    presetBtn.setBounds (284, 676, 220, 32);
+    nextPreset.setBounds (508, 676, 30, 32);
+    filterBox.setBounds (544, 676, 96, 32);
+    savePreset.setBounds (650, 676, 64, 32);
+    shareBtn.setBounds (720, 676, 70, 32);
+    undoBtn.setBounds (830, 676, 64, 32);
+    redoBtn.setBounds (898, 676, 64, 32);
+    colourBtn.setBounds (980, 676, 76, 32);
+    clearAllBtn.setBounds (1062, 676, 98, 32);
     colourPanel.setBounds (700, 330, 460, 340);
-    layoutBox.setBounds (412, 410, 96, 28);
-    resetKeysBtn.setBounds (512, 410, 92, 28);
-    chopBox.setBounds (608, 410, 128, 28);
-    monoBtn.setBounds (740, 410, 58, 28);
-    melodyBtn.setBounds (802, 410, 72, 28);
-    keyHint.setBounds (880, 410, 280, 28);
-    // bottom bar: room for the Simple / Advanced switch
-    presetBtn.setBounds (284, 676, 200, 32);
-    nextPreset.setBounds (488, 676, 30, 32);
-    filterBox.setBounds (524, 676, 96, 32);
-    savePreset.setBounds (630, 676, 64, 32);
-    shareBtn.setBounds (700, 676, 70, 32);
-    viewBtn.setBounds (776, 676, 66, 32);
-    if (proc.simpleView) layoutSimple();
 }
 // ================================================================== colour editor
 ColourPanel::ColourPanel()

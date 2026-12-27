@@ -833,77 +833,74 @@ int main (int argc, char** argv)
     }
 
     { // 22
-        std::cout << "[22] Simple view cues (Serato-style)\n";
+        std::cout << "[22] 2.0: one set of chops on the keys, pads and sequence\n";
         ChopBloomProcessor p;
-        loadTestLoops (p, { 0 });
+        loadTestLoops (p, { 0, 1 });
         p.prepareToPlay (48000, 512);
         p.waitForRenders (10000);
         setParam (p, CbID::play, 0);
-        int set = 0; for (auto& q : p.getLoops()->loops[0]->cues) set += q.start >= 0;
-        CHECK (set > 0, "loading a sample fills its pads");
-        p.simplePadsOn = true; p.padLoop = 0;
-        auto pad = [&] (int k, int offAt) {
+        CHECK (! ChopBloomProcessor().simpleView, "there is only one screen");
+        auto hit = [&] (int note, int offAt) {
             juce::AudioBuffer<float> b (2, 24000); b.clear();
             juce::MidiBuffer m;
-            m.addEvent (juce::MidiMessage::noteOn (1, cb::cueFirstNote + k, (juce::uint8) 100), 0);
-            if (offAt > 0) m.addEvent (juce::MidiMessage::noteOff (1, cb::cueFirstNote + k), offAt);
+            m.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 100), 0);
+            if (offAt > 0) m.addEvent (juce::MidiMessage::noteOff (1, note), offAt);
             run (p, b, 512, &m);
-            juce::AudioBuffer<float> tail (2, 24000); tail.clear(); run (p, tail, 512);
-            return std::make_pair (b.getRMSLevel (0, 12000, 12000), tail.getRMSLevel (0, 0, 24000));
+            juce::AudioBuffer<float> tail (2, 48000); tail.clear(); run (p, tail, 512);
+            return b.getRMSLevel (0, 2000, 4000);
         };
-        cb::Cue c; c.start = 0;
-        p.setCue (0, 0, c);
-        const auto held = pad (0, 1000);
-        CHECK (held.first < 0.002f, "Hold: letting go stops the cue");
-        setParam (p, CbID::cueHold, 0);
-        const auto trig = pad (0, 1000);
-        CHECK (trig.first > 0.005f, "Trigger: one tap plays the cue through");
+        p.chopEvery (0, 4.0); // 1 bar chops
+        const auto& l0 = *p.getLoops()->loops[0];
+        CHECK (l0.numSlices() == juce::jmax (1, l0.beats / 4), "Chop every 1 bar gives one chop per bar");
+        CHECK (l0.chopEvery == 16, "the chop choice is remembered for the label");
+        p.chopEvery (0, 0.5);
+        p.selectedSlot = 0; p.padLoop = 0;
+        CHECK (hit (cb::padFirstNote, 0) > 0.0005f, "key Q (C5) plays chop 1");
+        CHECK (hit (cb::padFirstNote + 15, 0) > 0.0005f || p.getLoops()->loops[0]->numSlices() < 16, "key 0 (D#6) plays chop 16");
+        // Hold vs Trigger
+        cb::KeyFx toEnd; toEnd.length = -1;
+        p.setChopFx (0, 0, toEnd, "t");
         setParam (p, CbID::cueHold, 1);
-        c.end = 4800; p.setCue (0, 0, c);
-        CHECK (p.getLoops()->loops[0]->cues[0].end == 4800, "a cue keeps its end point");
-        CHECK (pad (0, 0).first < 0.002f, "a cue stops at its end point");
-        p.setCue (0, 1, {});
-        CHECK (pad (1, 0).first < 1.0e-5f, "an empty pad is silent");
-        // autoset keeps favourites
-        auto fav = p.getLoops()->loops[0]->cues[3]; fav.start = 1234; fav.favorite = true; p.setCue (0, 3, fav);
-        p.autoset (0, ChopBloomProcessor::autoSlice);
-        CHECK (p.getLoops()->loops[0]->cues[3].start == 1234, "Autoset leaves a favourite alone");
-        CHECK (p.getLoops()->loops[0]->cues[0].start == 0 && p.getLoops()->loops[0]->cues[1].start > 0, "Slice spreads the pads");
-        CHECK (p.undo() && p.getLoops()->loops[0]->cues[3].start == 1234, "Autoset can be undone");
-        // quantize and grid
-        p.setGrid (0, 100, 0);
-        const auto& lp = *p.getLoops()->loops[0];
-        const double step = (double) lp.length() / lp.beats / 8.0;
-        const int snapped = p.snapToGrid (0, 100 + (int) (step * 3.4));
-        CHECK (std::abs (snapped - (100 + (int) std::round (step * 3))) <= 1, "Quantize snaps to 1/8 beat from the grid");
-        // source player
-        p.playSource (0, 0);
-        juce::AudioBuffer<float> b (2, 4800); b.clear(); run (p, b, 512);
-        CHECK (p.isSourcePlaying() && b.getMagnitude (0, 4800) > 0.01f, "the source player plays");
-        p.metronomeOn = true;
-        { juce::AudioBuffer<float> m2 (2, 48000); m2.clear(); run (p, m2, 512); CHECK (allFinite (m2), "metronome stays finite"); }
-        p.stopSource();
-        { juce::AudioBuffer<float> s2 (2, 4800); s2.clear(); run (p, s2, 512); }
-        CHECK (! p.isSourcePlaying(), "the source player stops");
+        CHECK (hit (cb::padFirstNote, 500) < 0.002f, "Hold: letting go stops the chop");
+        setParam (p, CbID::cueHold, 0);
+        CHECK (hit (cb::padFirstNote, 500) > 0.0005f, "Trigger: one tap plays the chop through");
+        setParam (p, CbID::cueHold, 1);
+        p.setChopFx (0, 0, {}, "t");
+        // keys can play a fixed loop
+        p.keysLoop = 1; p.selectedSlot = 0;
+        CHECK (hit (cb::padFirstNote, 0) > 0.0005f, "keys can play loop 2 while loop 1 is shown");
+        p.keysLoop = 4;
+        // loop volume
+        p.setLoopVolume (0, -12.0f);
+        CHECK (std::abs (p.getLoops()->loops[0]->volumeDb + 12.0f) < 0.01f, "loop volume is set");
         // saved
+        cb::KeyFx f; f.gainDb = -6; f.pitch = 3; f.length = -1; f.reverse = true;
+        p.setChopFx (0, 2, f, "s");
         ChopBloomProcessor q;
         q.restoreState (p.captureState (true), true);
-        CHECK (q.getLoops()->loops[0]->cues[3].favorite && q.getLoops()->loops[0]->gridOffset == 100, "cues and the grid are saved");
-        CHECK (ChopBloomProcessor().simpleView, "new instances open in Simple");
+        const auto& lq = *q.getLoops()->loops[0];
+        CHECK (lq.chopFx[2].pitch == 3 && lq.chopFx[2].length == -1 && lq.chopFx[2].reverse && std::abs (lq.volumeDb + 12.0f) < 0.01f
+               && lq.chopEvery == p.getLoops()->loops[0]->chopEvery, "chop settings, loop volume and the chop choice are saved");
+        CHECK (p.undo() && p.getLoops()->loops[0]->chopFx[2].pitch == 0, "chop settings undo");
+        // moving a cut keeps the settings with the nearest chop
+        p.setChopFx (0, 2, f, "s2");
+        auto starts = p.getLoops()->loops[0]->slices;
+        starts[2] += 200;
+        p.setMarkers (0, starts);
+        CHECK (p.getLoops()->loops[0]->chopFx[2].pitch == 3, "a nudged cut keeps its chop's settings");
     }
 
     { // 21
         std::cout << "[21] Serato-style key features\n";
-        ChopBloomProcessor p; p.simpleView = false; p.simplePadsOn = false; // the Advanced key layouts
+        ChopBloomProcessor p;
         loadTestLoops (p, { 4 });
         p.prepareToPlay (48000, 512);
         p.waitForRenders (10000);
-        setParam (p, CbID::keyLayout, 1);
         setParam (p, CbID::play, 0);
         p.chopEvery (0, 1.0);
         CHECK (p.getLoops()->loops[0]->numSlices() == p.getLoops()->loops[0]->beats, "chop every 1/4 gives one slice per beat");
         p.sixEvenChops (0);
-        CHECK (p.getLoops()->loops[0]->numSlices() == 6 && p.getLoops()->loops[0]->keySlice (5) == 5, "6 even chops: one per key");
+        CHECK (p.getLoops()->loops[0]->numSlices() == 6 && p.getLoops()->loops[0]->numSlices() == 6, "6 even chops");
         auto keyRms = [&] (int note, int noteOffAt = 24000) {
             juce::AudioBuffer<float> b (2, 48000); b.clear();
             juce::MidiBuffer m;
@@ -916,23 +913,23 @@ int main (int argc, char** argv)
         const float plain = keyRms (60);
         CHECK (plain > 0.001f, "key Q plays");
         cb::KeyFx quiet; quiet.gainDb = -24;
-        p.setKeyFx (0, 0, quiet);
+        p.setChopFx (0, 0, quiet, "k0");
         CHECK (keyRms (60) < plain * 0.12f, "a key's volume works");
         cb::KeyFx dark; dark.filter = 0.0f;
-        p.setKeyFx (0, 0, dark);
+        p.setChopFx (0, 0, dark, "k0");
         CHECK (keyRms (60) < plain * 0.9f, "a key's filter takes level away");
         cb::KeyFx slow; slow.attack = 1.0f;
-        p.setKeyFx (0, 0, slow);
+        p.setChopFx (0, 0, slow, "k0");
         CHECK (keyRms (60) < plain, "a slow attack is quieter at the start");
-        p.setKeyFx (0, 0, {});
+        p.setChopFx (0, 0, {}, "k0");
         {
             cb::KeyFx f; f.gainDb = -6; f.pitch = 3; f.attack = 0.2f; f.release = 0.5f; f.filter = 0.7f;
-            p.setKeyFx (0, 2, f);
+            p.setChopFx (0, 2, f, "k2");
             ChopBloomProcessor q;
             q.restoreState (p.captureState (true), true);
-            const auto& g = q.getLoops()->loops[0]->keyFx[2];
+            const auto& g = q.getLoops()->loops[0]->chopFx[2];
             CHECK (std::abs (g.gainDb + 6) < 0.01f && g.pitch == 3 && std::abs (g.filter - 0.7f) < 0.01f, "key settings are saved");
-            p.setKeyFx (0, 2, {});
+            p.setChopFx (0, 2, {}, "k2");
         }
         // melody: every key plays Q's chop, so two keys give the same chop at different pitches
         // chop edits undo through the same Undo
@@ -944,8 +941,8 @@ int main (int argc, char** argv)
             CHECK (p.redo() && p.getLoops()->loops[0]->numSlices() != before, "redo does them again");
             p.undo();
             cb::KeyFx f; f.gainDb = -12;
-            p.setKeyFx (0, 1, f);
-            CHECK (p.undo() && p.getLoops()->loops[0]->keyFx[1].gainDb == 0, "key settings undo");
+            p.setChopFx (0, 1, f, "k1");
+            CHECK (p.undo() && p.getLoops()->loops[0]->chopFx[1].gainDb == 0, "key settings undo");
             auto starts = p.getLoops()->loops[0]->slices;
             starts.push_back ((starts[0] + starts[1]) / 2);
             p.setMarkers (0, starts);
@@ -959,11 +956,11 @@ int main (int argc, char** argv)
             CHECK (b.getMagnitude (0, 4096) > 0.0001f, "preview plays the dragged file");
             CHECK (! p.togglePreview (problem) && ! p.isPreviewing(), "preview stops");
             cb::KeyFx r; r.reverse = true;
-            p.setKeyFx (0, 4, r);
+            p.setChopFx (0, 4, r, "k4");
             ChopBloomProcessor q;
             q.restoreState (p.captureState (true), true);
-            CHECK (q.getLoops()->loops[0]->keyFx[4].reverse && q.simpleView == p.simpleView, "key reverse and the view are saved");
-            p.setKeyFx (0, 4, {});
+            CHECK (q.getLoops()->loops[0]->chopFx[4].reverse , "chop reverse is saved");
+            p.setChopFx (0, 4, {}, "k4");
         }
         p.melodyNote = 60;
         const float m1 = keyRms (62), m2 = keyRms (66);
@@ -1176,7 +1173,7 @@ int main (int argc, char** argv)
     }
 
     { // 17
-        std::cout << "[17] key layouts (Zones and Classic), choosing key slices, old projects keep Classic, colours\n";
+        std::cout << "[17] old key-layout data still loads, colours\n";
         ChopBloomProcessor p; p.simpleView = false; p.simplePadsOn = false; // the Advanced key layouts
         p.prepareToPlay (fs, 512);
         p.setCurrentProgram (0);
@@ -1206,11 +1203,10 @@ int main (int argc, char** argv)
         // MIDI through the engine
         {
             juce::MidiBuffer m;
-            m.addEvent (juce::MidiMessage::noteOn (1, 48, (juce::uint8) 110), 0);
+            m.addEvent (juce::MidiMessage::noteOn (1, cb::padFirstNote, (juce::uint8) 110), 0);
             juce::AudioBuffer<float> o (2, 8192);
             run (p, o, 512, &m);
-            CHECK (o.getMagnitude (0, 0, o.getNumSamples()) > 0.01f, "Z (C4) plays sample 3 in Zones");
-            CHECK (p.isSliceHeld (2, p.getLoops()->loops[2]->keySlice (0)), "the held key lights its slice");
+            CHECK (o.getMagnitude (0, 0, o.getNumSamples()) > 0.01f, "Q (C5) plays chop 1 of the shown loop");
         }
         // saved with the project
         {
@@ -1264,28 +1260,6 @@ int main (int argc, char** argv)
         p.waitForRenders (20000);
         setParam (p, CbID::play, 1);
         juce::AudioBuffer<float> b (2, 30000); run (p, b, 512);
-        {
-            // the Simple view, as new instances open
-            CHECK (ChopBloomProcessor().simpleView, "new instances open in the Simple view");
-            p.editorWidth = 1180;
-            std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
-            if (auto* t = dynamic_cast<juce::Timer*> (ed.get())) t->stopTimer();
-            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-            juce::PNGImageFormat png;
-            juce::FileOutputStream os (dir.getChildFile ("ChopBloom_Simple.png"));
-            os.setPosition (0); os.truncate();
-            png.writeImageToStream (img, os);
-            if (auto* ce = dynamic_cast<ChopBloomEditor*> (ed.get()))
-            {
-                ce->getContent().setSimpleForTest (false); // Simple -> Advanced must bring everything back
-                auto img2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-                juce::FileOutputStream os2 (dir.getChildFile ("ChopBloom_SimpleToAdvanced.png"));
-                os2.setPosition (0); os2.truncate();
-                png.writeImageToStream (img2, os2);
-                p.simpleView = true;
-            }
-        }
-        p.simpleView = false; // the rest of the snapshots show the Advanced view
         for (int w : { 1180, 1600, 820 })
         {
             p.editorWidth = w;
@@ -1314,20 +1288,11 @@ int main (int argc, char** argv)
                 juce::PNGImageFormat png;
                 CHECK (png.writeImageToStream (img, os), "snapshot " + name);
             };
-            ce->getContent().showTab (1); shot ("Keyboard");
+            ce->getContent().showTab (1); shot ("Pads");
             ce->getContent().showColours (true); shot ("Colors"); ce->getContent().showColours (false);
             ce->getContent().showTab (2); shot ("Effects");
-            ce->getContent().showTab (0); ce->getContent().openLoopEditor (1); shot ("LoopEditor");
-            {
-                auto* lay = p.apvts.getParameter (CbID::keyLayout);
-                const float before = lay->getValue();
-                lay->setValueNotifyingHost (0.0f);
-                shot ("LoopEditor_Classic");
-                ce->getContent().zoomWaveForTest();
-                shot ("LoopEditor_Zoom");
-                lay->setValueNotifyingHost (before);
-            }
-            ce->getContent().closeLoopEditor();
+            ce->getContent().showTab (0); ce->getContent().openLoopEditor (1); shot ("Loop2");
+            ce->getContent().zoomWaveForTest(); shot ("Zoom");
             // every theme: screenshot it and check every kind of text is readable
             const auto saved = cbui::Theme::current();
             bool readable = true;

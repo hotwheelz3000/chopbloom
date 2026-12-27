@@ -136,8 +136,8 @@ cb::Params ChopBloomProcessor::currentParams() const
     p.monoKeys = v (CbID::monoKeys) > 0.5f;
     p.cueHold = v (CbID::cueHold) > 0.5f;
     p.velocity = v (CbID::velocity) > 0.5f;
-    p.simplePads = simplePadsOn.load();
     p.padLoop = padLoop.load();
+    p.keysLoop = keysLoop.load();
     p.metronome = metronomeOn.load();
     p.melodyNote = melodyNote.load();
     p.swing = v (CbID::swing); p.chance = v (CbID::chance); p.nudge = v (CbID::nudge);
@@ -310,8 +310,7 @@ juce::String ChopBloomProcessor::loadFile (int slot, const juce::File& file)
     if (dest) { loop->mute = dest->mute; loop->solo = dest->solo; } // Replace keeps the loop's mute and solo
     dest = loop;
     publish (set);
-    // a new sample gets its 16 pads filled straight away, so its keys play in the Simple view
-    ensureCues (slot);
+
     if (reader->lengthInSamples > maxLen) return "Loaded the first 60 seconds of " + file.getFileName() + ".";
     return {};
 }
@@ -579,11 +578,38 @@ void ChopBloomProcessor::setMarkers (int slot, std::vector<int> starts)
     std::vector<int> clean { 0 };
     for (int s : starts)
         if (s > clean.back() + 64 && s < copy->length() - 64 && (int) clean.size() < cb::maxSlices) clean.push_back (s);
+    // each chop keeps its settings when cuts move: match old chops to new ones by where they start
+    std::array<cb::KeyFx, cb::maxSlices> fx {};
+    const auto& old = copy->slices;
+    for (size_t i = 0; i < clean.size(); ++i)
+    {
+        int best = -1, dist = 1 << 30;
+        for (size_t j = 0; j < old.size(); ++j)
+            if (std::abs (old[j] - clean[i]) < dist) { dist = std::abs (old[j] - clean[i]); best = (int) j; }
+        const int tol = (int) (copy->sourceRate * 0.25);
+        if (best >= 0 && best < cb::maxSlices && dist <= tol) fx[i] = copy->chopFx[(size_t) best];
+    }
+    copy->chopFx = fx;
     copy->slices = clean;
     copy->leads.clear();
     copy->edited = true;
+    copy->chopEvery = chopEveryPending;
+    chopEveryPending = 0;
     l = copy;
     publish (set);
+}
+
+void ChopBloomProcessor::setChopFx (int slot, int chop, const cb::KeyFx& fx, const juce::String& tag)
+{
+    if (chop < 0 || chop >= cb::maxSlices) return;
+    pushLoopUndo (tag);
+    changeLoop (slot, [chop, fx] (cb::Loop& l) { l.chopFx[(size_t) chop] = fx; });
+}
+
+void ChopBloomProcessor::setLoopVolume (int slot, float db)
+{
+    pushLoopUndo ("vol" + juce::String (slot));
+    changeLoop (slot, [db] (cb::Loop& l) { l.volumeDb = juce::jlimit (-36.0f, 12.0f, db); });
 }
 
 void ChopBloomProcessor::sixEvenChops (int slot)
@@ -715,6 +741,7 @@ void ChopBloomProcessor::chopEvery (int slot, double beats)
         starts.push_back (i == 0 ? 0 : cb::analysis::snapToZero (*l->original, (int) ((juce::int64) l->length() * i / count), 150));
     pushLoopUndo();
     ++loopUndoGroup;
+    chopEveryPending = juce::roundToInt (beats * 4.0);
     setMarkers (slot, starts);
     resetKeySlices (slot);
     --loopUndoGroup;
@@ -1266,7 +1293,7 @@ juce::ValueTree ChopBloomProcessor::captureState (bool includeLoops)
     s.setProperty ("dragBars", dragBars, nullptr);
     s.setProperty ("dragTail", dragTail, nullptr);
     s.setProperty ("melodyNote", melodyNote.load(), nullptr);
-    s.setProperty ("simpleView", simpleView, nullptr);
+    s.setProperty ("keysLoop", keysLoop.load(), nullptr);
     s.appendChild (apvts.copyState(), nullptr);
 
     const auto p = getPattern();
@@ -1327,6 +1354,16 @@ juce::ValueTree ChopBloomProcessor::captureState (bool includeLoops)
                     + juce::String (q.fx.release) + " " + juce::String (q.fx.filter) + " " + juce::String (q.fx.reverse ? 1 : 0));
         x.setProperty ("cues", cs.joinIntoString (","), nullptr);
         x.setProperty ("gridOffset", l->gridOffset, nullptr);
+        juce::StringArray cf;
+        for (int i = 0; i < l->numSlices() && i < cb::maxSlices; ++i)
+        {
+            const auto& f = l->chopFx[(size_t) i];
+            cf.add (juce::String (f.gainDb) + " " + juce::String (f.pitch) + " " + juce::String (f.attack) + " " + juce::String (f.release) + " "
+                    + juce::String (f.filter) + " " + juce::String (f.reverse ? 1 : 0) + " " + juce::String (f.length));
+        }
+        x.setProperty ("chopFx", cf.joinIntoString (","), nullptr);
+        x.setProperty ("volumeDb", l->volumeDb, nullptr);
+        x.setProperty ("chopEvery", l->chopEvery, nullptr);
         if (l->original)
         {
             // keep the user's audio with the project, compressed losslessly
@@ -1376,8 +1413,7 @@ void ChopBloomProcessor::restoreState (const juce::ValueTree& s, bool includeLoo
     dragBars = juce::jlimit (1, 16, (int) s.getProperty ("dragBars", 8));
     dragTail = (bool) s.getProperty ("dragTail", false);
     if (includeLoops) melodyNote = juce::jlimit (-1, 127, (int) s.getProperty ("melodyNote", -1));
-    // projects from before 1.6 keep the view and keys they were made with (Advanced)
-    if (includeLoops) { simpleView = (bool) s.getProperty ("simpleView", false); simplePadsOn = simpleView; }
+    if (includeLoops) keysLoop = juce::jlimit (0, 4, (int) s.getProperty ("keysLoop", 4));
 
     auto set = std::make_shared<cb::LoopSet>();
     if (! includeLoops) set = std::make_shared<cb::LoopSet> (*getLoops());
@@ -1456,6 +1492,22 @@ void ChopBloomProcessor::restoreState (const juce::ValueTree& s, bool includeLoo
                 q.fx.reverse = t[8].getIntValue() != 0;
             }
             l->gridOffset = (int) x.getProperty ("gridOffset", 0);
+            const auto cf = juce::StringArray::fromTokens (x.getProperty ("chopFx").toString(), ",", "");
+            for (int i = 0; i < cb::maxSlices && i < cf.size(); ++i)
+            {
+                const auto t = juce::StringArray::fromTokens (cf[i], " ", "");
+                if (t.size() < 7) continue;
+                auto& f = l->chopFx[(size_t) i];
+                f.gainDb = juce::jlimit (-24.0f, 12.0f, t[0].getFloatValue());
+                f.pitch = juce::jlimit (-24, 24, t[1].getIntValue());
+                f.attack = juce::jlimit (0.0f, 1.0f, t[2].getFloatValue());
+                f.release = juce::jlimit (0.0f, 1.0f, t[3].getFloatValue());
+                f.filter = juce::jlimit (0.0f, 1.0f, t[4].getFloatValue());
+                f.reverse = t[5].getIntValue() != 0;
+                f.length = juce::jmax (-1, t[6].getIntValue());
+            }
+            l->volumeDb = juce::jlimit (-36.0f, 12.0f, (float) x.getProperty ("volumeDb", 0.0f));
+            l->chopEvery = (int) x.getProperty ("chopEvery", 0);
         }
         set->loops[(size_t) slot] = l;
     }

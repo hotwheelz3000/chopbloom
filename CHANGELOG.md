@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.0
+
+ChopBloom rebuilt as one cleaner screen, mixing the original ChopBloom with Serato Sample.
+
+- **One screen.** The Simple / Advanced views and the Zones / Classic key layouts are gone. Loops on the left, the selected loop's waveform on the right, and Sequence, Pads and Effects tabs below.
+- **One set of chops** per loop, shared by the sequence, the keys and the pads.
+- **Chop ▾** above the waveform: chop every 1/16, 1/8, 1/4, 1/2, 1 bar, 2 bars or 4 bars, at the hits (Auto), or an even number. It shows how the loop is chopped now.
+- **Keys start at Q:** Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 play chops 1 to 16 (C5 to D#6). **Keys play ▾** picks the shown loop or a fixed loop.
+- **Pads tab:** 16 pads with each chop's Volume, Pitch, Attack, Release, Filter, Reverse and Length, plus Hold / Trigger, Mono, Velocity and Keyboard.
+- **Theme** button in the bottom bar (was Colors), so themes are always one click away.
+- **Volume** per loop in the loop menu.
+- Simpler toolbars: RANDOMIZE ▾, Feel and More menus hold what used to be rows of buttons. A tidier, more consistent look in every theme.
+- Removed: the source Play button, Select all, Favorites and Chop length (each chop now has its own Length).
+- Older projects open with their slices as chops; their steps play the same slices.
+
 ## 1.7.1
 
 - Fixed: going from Simple back to Advanced left the Sequence / Keyboard / Effects tabs, RANDOMIZE, Guide, Key and the bottom bar hidden.

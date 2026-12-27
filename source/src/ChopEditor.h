@@ -89,6 +89,7 @@ public:
     bool gridEdit = false, frozen = false;
     std::function<void (int)> onPlayheadMoved;
     std::function<void (int)> onCueSelected;
+    std::function<void (int)> onChopClicked; // 2.0: a chop clicked on the waveform
     void followPlayhead (int sample); // keeps the playhead in view (unless Freeze is on)
     bool isZoomed() const { return viewSpan < 0.999; }
     int highlightSlice = -1, highlightStep = 0;
@@ -185,6 +186,7 @@ class PadsView : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit PadsView (ChopBloomProcessor& p) : proc (p) {}
+    std::function<int()> loopToShow; // 2.0: which loop's chops the pads show
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override { if (pressed >= 0 && onPadUp) onPadUp (pressed); pressed = -1; repaint(); }
@@ -397,6 +399,20 @@ public:
 private:
     void commitKeyFx();
     bool keyFxSelected (int& slot, int& key) const;
+    // ---- 2.0: one screen
+    juce::TextButton randomMenu { juce::String::fromUTF8 ("\xe2\x96\xbe") }, chopMenuBtn { "Chop: Auto" }, waveMoreBtn { "More" },
+                     feelBtn { "Feel" }, seqMoreBtn { "More" }, keysBtn { "Keys: selected loop" };
+    juce::Label padsHint;
+    int padsLoop() const;          // the loop the keys and pads play
+    int selectedChop = 0;          // the chop whose settings show in the Pads tab
+    void selectChop (int chop, bool play);
+    void openChopMenu();
+    void openWaveMore();
+    void openRandomMenu();
+    void openSeqMore();
+    void openFeel();
+    void openKeysMenu();
+    void updateChopLabel();
 
     // colours
     juce::TextButton colourBtn { "Colors" };
